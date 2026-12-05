@@ -6,6 +6,7 @@ does not assume a model provider or require API credentials.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, TypedDict
 
@@ -43,6 +44,7 @@ class AgentState(TypedDict, total=False):
     action_error: str
     actions: list[dict[str, Any]]
     reply: str
+    reply_style: str
     output: dict[str, Any]
 
 
@@ -60,6 +62,84 @@ _CARD_INCIDENTS = {
 }
 _BLOCKING_INCIDENTS = {"lost_card", "stolen_card", "unrecognized_transaction"}
 _IDENTITY_FIELDS = {"cin", "full_name", "phone", "card_last4"}
+_REPLY_STYLES = {"arabic", "arabizi", "french"}
+_ARABIZI_MARKERS = {
+    "3afak",
+    "3alaykom",
+    "bzzaf",
+    "ch7al",
+    "da3et",
+    "dial",
+    "dialek",
+    "dyal",
+    "dyalek",
+    "dyali",
+    "fewa9ach",
+    "fl",
+    "grissawni",
+    "ism",
+    "katsali",
+    "lbare7",
+    "numro",
+    "salam",
+    "smiti",
+    "smiyti",
+    "t9der",
+    "tgoli",
+    "tilifon",
+    "tser9at",
+    "w9a3",
+    "wach",
+}
+_FRENCH_MARKERS = {
+    "bonjour",
+    "bonsoir",
+    "c etait",
+    "je",
+    "j ai",
+    "m appelle",
+    "ma",
+    "merci",
+    "mon",
+    "montant",
+    "operation",
+    "perdu",
+    "pouvez",
+    "quand",
+    "quel",
+    "telephone",
+    "virement",
+    "votre",
+}
+_AMBIGUOUS_REPLY_MESSAGES = {"merci", "ok", "d accord", "thanks"}
+
+
+def detect_reply_style(message: str, previous_style: str | None = None) -> str:
+    """Choose Arabic script, Arabizi, or French, retaining style on weak turns."""
+    if any("\u0600" <= character <= "\u06ff" for character in message):
+        return "arabic"
+
+    normalized = re.sub(r"[^a-z0-9]+", " ", message.casefold()).strip()
+    if not normalized:
+        return previous_style if previous_style in _REPLY_STYLES else "french"
+    if normalized in _AMBIGUOUS_REPLY_MESSAGES:
+        return previous_style if previous_style in _REPLY_STYLES else "french"
+
+    words = set(normalized.split())
+    arabizi_score = sum(marker in words for marker in _ARABIZI_MARKERS)
+    french_score = sum(
+        marker in normalized if " " in marker else marker in words
+        for marker in _FRENCH_MARKERS
+    )
+    if previous_style in _REPLY_STYLES:
+        if arabizi_score >= 2 and arabizi_score > french_score:
+            return "arabizi"
+        if french_score >= 2 and french_score > arabizi_score:
+            return "french"
+        return previous_style
+    if arabizi_score > french_score:
+        return "arabizi"
+    return "french"
 
 
 def _empty_fields() -> dict[str, Any]:
@@ -352,6 +432,10 @@ def build_agent(
         return updates
 
     def respond(state: AgentState) -> dict[str, Any]:
+        reply_style = detect_reply_style(
+            state.get("user_message", ""),
+            state.get("reply_style"),
+        )
         requested_field = ""
         if not state.get("is_incident"):
             instruction = "politely_redirect_out_of_scope"
@@ -383,6 +467,7 @@ def build_agent(
 
         context = {
             "status": status,
+            "reply_style": reply_style,
             "fields": output_fields,
             "missing": [requested_field] if requested_field else [],
             "requested_field": requested_field or None,
@@ -402,7 +487,12 @@ def build_agent(
             "missing": missing,
             "reply": reply.strip(),
         }
-        return {"status": status, "reply": reply.strip(), "output": output}
+        return {
+            "status": status,
+            "reply": reply.strip(),
+            "reply_style": reply_style,
+            "output": output,
+        }
 
     workflow = StateGraph(AgentState)
     workflow.add_node("extract", extract)

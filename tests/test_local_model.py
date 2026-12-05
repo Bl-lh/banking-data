@@ -92,18 +92,88 @@ class OllamaIncidentModelTests(unittest.TestCase):
         self.assertEqual(result["fields"]["incident_type"], "lost_card")
         self.assertIsNone(result["fields"]["city"])
 
-    def test_reply_uses_the_workflow_instruction(self):
+    def test_reply_uses_fixed_completion_and_clarification_templates(self):
         model = OllamaIncidentModel()
 
-        with patch.object(model, "_chat", return_value="Quel est votre CIN ?") as chat:
-            reply = model.write_reply(
+        cases = [
+            (
+                "J'ai perdu ma carte",
+                "confirm_declaration",
+                {"status": "complete", "reply_style": "french"},
+                "Merci, votre déclaration est enregistrée. Nous vous recontacterons rapidement.",
+            ),
+            (
+                "ضاعت ليا البطاقة",
+                "confirm_declaration",
+                {"status": "complete", "reply_style": "arabic"},
+                "شكرا، تسجلات الشكاية ديالك. غادي نتاصلو بيك قريب.",
+            ),
+            (
+                "da3et liya la carte",
+                "confirm_declaration",
+                {"status": "complete", "reply_style": "arabizi"},
+                "Choukran, tsjelat chikaya dyalk. ghadi ntaslo bik 9riban.",
+            ),
+            (
+                "ضيعت البطاقة ديالي",
+                "ask_only_for_card_last4",
+                {
+                    "status": "needs_clarification",
+                    "requested_field": "card_last4",
+                    "reply_style": "arabic",
+                },
+                "عافاك تقدر تقولي آخر 4 أرقام ديال الكارط؟",
+            ),
+            (
+                "da3et liya la carte",
+                "ask_only_for_phone",
+                {
+                    "status": "needs_clarification",
+                    "requested_field": "phone",
+                    "reply_style": "arabizi",
+                },
+                "3afak t9der tgoli numro dyal tilifon dialek?",
+            ),
+            (
                 "J'ai perdu ma carte",
                 "ask_only_for_cin",
-                {"missing": ["cin"]},
+                {
+                    "status": "needs_clarification",
+                    "requested_field": "cin",
+                    "reply_style": "french",
+                },
+                "Quel est votre numéro de CIN ?",
+            ),
+        ]
+
+        with patch.object(model, "_chat") as chat:
+            for message, instruction, context, expected in cases:
+                with self.subTest(instruction=instruction, style=context["reply_style"]):
+                    self.assertEqual(
+                        model.write_reply(message, instruction, context),
+                        expected,
+                    )
+
+        chat.assert_not_called()
+
+    def test_reply_uses_workflow_instruction_for_exceptional_cases(self):
+        model = OllamaIncidentModel()
+
+        with patch.object(model, "_chat", return_value="Please check your CIN.") as chat:
+            reply = model.write_reply(
+                "J'ai perdu ma carte",
+                "ask_customer_to_check_cin",
+                {
+                    "status": "needs_clarification",
+                    "verification_issue": "identity_mismatch",
+                    "verification_field": "cin",
+                    "reply_style": "french",
+                },
             )
 
-        self.assertEqual(reply, "Quel est votre CIN ?")
-        self.assertIn("ask_only_for_cin", chat.call_args.args[1])
+        self.assertEqual(reply, "Please check your CIN.")
+        self.assertIn("ask_customer_to_check_cin", chat.call_args.args[1])
+        self.assertIn('"reply_style": "french"', chat.call_args.args[1])
 
     def test_classifier_calls_tool_and_checks_its_evidence(self):
         model = OllamaIncidentModel()

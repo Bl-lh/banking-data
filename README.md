@@ -137,6 +137,11 @@ in-memory checkpointer retains the declaration for that thread while the process
 is running. Required fields come from the incident type, and the reply writer
 receives only the next missing field to ask for; the returned `missing` list
 still contains every required field that remains incomplete.
+The interactive workflow remembers whether the customer is using Arabic script,
+Arabizi, or French, including when a short follow-up such as "merci" does not
+reveal a new style. The local model uses fixed, localized replies for ordinary
+missing-field questions, completed declarations, and out-of-scope requests;
+model-generated replies are reserved for verification and handoff cases.
 
 The terminal interface is available with `python interactive.py`. The customer
 starts with a free-form message; no incident menu or scripted complaint is
