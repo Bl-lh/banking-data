@@ -35,7 +35,7 @@ BLOCK_TYPES = {"lost_card", "stolen_card", "unrecognized_transaction"}
 
 SCAN_PROMPT = """
 You are a secure banking document reader for a Moroccan bank.
-Read the image (Moroccan CIN/CNIE, bank card, ATM receipt, or transfer screenshot)
+Read the image or PDF document (Moroccan CIN/CNIE, bank card, ATM receipt, bank statement, or transfer receipt)
 and return ONE JSON object with ONLY these keys:
 {"full_name": null, "cin": null, "card_last4": null, "amount_mad": null, "incident_date": null, "city": null}
 
@@ -331,22 +331,26 @@ with left:
                         st.error(f"Erreur audio : {e}")
 
     with c_scan:
-        with st.expander("📷 Scanner document (CIN / Carte / Reçu)", expanded=False):
-            up_img = st.file_uploader("Photo CIN, carte ou reçu GAB", type=["jpg", "jpeg", "png"], key="up_img")
-            if up_img is not None:
-                st.image(up_img, width=220)
+        with st.expander("📷 Scanner document (CIN / Carte / Reçu / PDF)", expanded=False):
+            up_doc = st.file_uploader("Photo ou PDF (CIN, carte, reçu GAB, relevé)", type=["jpg", "jpeg", "png", "pdf"], key="up_doc")
+            if up_doc is not None:
+                is_pdf = up_doc.name.lower().endswith(".pdf") or up_doc.type == "application/pdf"
+                if is_pdf:
+                    st.info(f"📄 PDF chargé : **{up_doc.name}**")
+                else:
+                    st.image(up_doc, width=220)
                 if st.button("🔍 Extraire les infos (sécurisé)", use_container_width=True):
                     with st.spinner("Lecture sécurisée du document (`gemini-3.5-flash`)..."):
                         try:
-                            mime = up_img.type or "image/jpeg"
-                            scanned = scan_document(client, up_img.getvalue(), mime, today)
+                            mime = "application/pdf" if is_pdf else (up_doc.type or "image/jpeg")
+                            scanned = scan_document(client, up_doc.getvalue(), mime, today)
                             if scanned:
                                 summary_parts = [f"{FIELD_LABELS.get(k, k)}: {v}" for k, v in scanned.items()]
                                 scan_msg = "Document scanné — " + ", ".join(summary_parts)
-                                process_turn(client, model, today, use_tools, scan_msg, source_tag="📷")
+                                process_turn(client, model, today, use_tools, scan_msg, source_tag="📄" if is_pdf else "📷")
                                 st.rerun()
                             else:
-                                st.warning("Aucun champ bancaire lisible détecté sur cette image.")
+                                st.warning("Aucun champ bancaire lisible détecté sur ce document.")
                         except Exception as e:
                             st.error(f"Erreur scan : {e}")
 
