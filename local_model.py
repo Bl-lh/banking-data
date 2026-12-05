@@ -143,6 +143,13 @@ in the message. Use previous_style to keep continuity for short or ambiguous
 follow-up messages when it fits the conversation. If the message contains a
 "[Texte relevé de l’image]" section, prioritize the customer's own text before
 that marker; use the image text only when no customer text is present.
+When the message mixes scripts, choose the dominant style of the customer's
+sentence. Ignore names, IDs, numbers, currency abbreviations, and isolated
+borrowed words when deciding which style dominates.
+
+Examples:
+- "Salam, l9it ... smiti فاطمة" is arabizi.
+- "سلام، ضاعت ليا البطاقة، سميتي Fatima" is arabic.
 """
 
 _REPLY_SYSTEM = """You write short, polite replies for a Moroccan bank customer.
@@ -164,7 +171,7 @@ _COMPLETION_REPLIES = {
 
 _OUT_OF_SCOPE_REPLIES = {
     "arabic": "نقدر نعاونك غير فالتصريح بمشاكل الكارط والتحويلات البنكية.",
-    "arabizi": "N9der n3awnek ghir f tasri7 dyal mashakil l carte w l virements.",
+    "arabizi": "N9der n3awnek ghir f tasri7 dyal mochkil f l-bita9a wla t7wil l-flous.",
     "french": "Je peux seulement vous aider à déclarer un incident de carte ou de virement.",
 }
 
@@ -179,12 +186,12 @@ _CLARIFICATION_REPLIES = {
         "city": "عافاك فاش من مدينة وقع هادشي؟",
     },
     "arabizi": {
-        "full_name": "3afak t9der tgoli l ism dialek?",
-        "cin": "3afak t9der tgoli numéro dyal CIN dialek?",
-        "phone": "3afak t9der tgoli numro dyal tilifon dialek?",
-        "incident_date": "3afak t9der tgoli fewa9ach w9a3 hadchi?",
-        "amount_mad": "3afak t9der tgoli ch7al howa l montant?",
-        "card_last4": "3afak akhir 4 ar9am dyal l bita9a?",
+        "full_name": "3afak t9der tgoli smiytek kamla?",
+        "cin": "3afak t9der tgoli ra9m l-bita9a l-wataniya dyalek?",
+        "phone": "3afak t9der tgoli ra9m tilifoun dyalek?",
+        "incident_date": "3afak t9der tgoli imta w9a3 hadchi?",
+        "amount_mad": "3afak ch7al howa l-mablagh?",
+        "card_last4": "3afak 3tini akher 4 ar9am dyal l-bita9a?",
         "city": "3afak f achmen mdina w9a3 hadchi?",
     },
     "french": {
@@ -196,6 +203,36 @@ _CLARIFICATION_REPLIES = {
         "card_last4": "Quels sont les 4 derniers chiffres de votre carte ?",
         "city": "Dans quelle ville cela s'est-il passé ?",
     },
+}
+
+_VERIFICATION_REPLIES = {
+    "arabic": {
+        "cin": "ما لقيناش رقم البطاقة الوطنية ديالك. عافاك تأكد منو وعاود عطينا الرقم الصحيح.",
+        "full_name": "المعلومات ما تطابقتش. عافاك تأكد من الاسم الكامل ديالك.",
+        "phone": "المعلومات ما تطابقتش. عافاك تأكد من رقم التيليفون ديالك.",
+        "card_last4": "هاد البطاقة ما كتطابقش الحساب ديالك. عافاك تأكد من آخر 4 أرقام.",
+        "identity": "ما قدرناش نتحققو من المعلومات ديالك. عافاك تأكد منها.",
+    },
+    "arabizi": {
+        "cin": "Ma l9inach ra9m l-bita9a l-wataniya dyalek. 3afak t2ekked mno w 3tina ra9m s7i7.",
+        "full_name": "Lma3lomat ma ttab9atch. 3afak t2ekked men smiytek kamla.",
+        "phone": "Lma3lomat ma ttab9atch. 3afak t2ekked men ra9m tilifoun dyalek.",
+        "card_last4": "L-bita9a ma ttab9atch m3a l-compte dyalek. 3afak t2ekked men akher 4 ar9am.",
+        "identity": "Ma 9dernach n2ekdo mn lma3lomat dyalek. 3afak t2ekked menhom.",
+    },
+    "french": {
+        "cin": "Cette CIN est introuvable. Veuillez vérifier le numéro et le saisir à nouveau.",
+        "full_name": "Les informations ne correspondent pas. Veuillez vérifier votre nom complet.",
+        "phone": "Les informations ne correspondent pas. Veuillez vérifier votre numéro de téléphone.",
+        "card_last4": "Cette carte ne correspond pas au dossier. Veuillez vérifier ses quatre derniers chiffres.",
+        "identity": "Nous n'avons pas pu vérifier vos informations. Veuillez les vérifier.",
+    },
+}
+
+_HANDOFF_REPLIES = {
+    "arabic": "ما قدرناش نتحققو من المعلومات. غادي نحولو الطلب ديالك لمستشار.",
+    "arabizi": "Ma 9dernach n2ekdo mn lma3lomat. Ghadi n7awlo taleb dyalek lmostachar.",
+    "french": "Nous n'avons pas pu vérifier vos informations. Votre demande est transmise à un conseiller.",
 }
 
 
@@ -403,7 +440,21 @@ class OllamaIncidentModel:
         if not isinstance(style, str) or style not in _COMPLETION_REPLIES:
             style = self.detect_reply_style(user_message, None)
 
-        if context.get("escalated") or context.get("action_error") or context.get("verification_issue"):
+        if context.get("escalated"):
+            return _HANDOFF_REPLIES[style]
+        verification_issue = context.get("verification_issue")
+        if verification_issue == "customer_not_found":
+            return _VERIFICATION_REPLIES[style]["cin"]
+        if verification_issue == "identity_mismatch":
+            field = context.get("verification_field")
+            if not isinstance(field, str) or field not in {"full_name", "phone"}:
+                field = "identity"
+            return _VERIFICATION_REPLIES[style][field]
+        if verification_issue == "card_mismatch":
+            return _VERIFICATION_REPLIES[style]["card_last4"]
+        if verification_issue:
+            return _VERIFICATION_REPLIES[style]["identity"]
+        if context.get("action_error"):
             return self._write_model_reply(user_message, instruction, context, style)
         if instruction == "politely_redirect_out_of_scope":
             return _OUT_OF_SCOPE_REPLIES[style]

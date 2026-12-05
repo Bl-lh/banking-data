@@ -365,6 +365,66 @@ class AgentGraphTests(unittest.TestCase):
         escalate.assert_called_once()
         create_ticket.assert_not_called()
 
+    def test_unfound_corrected_cins_count_as_separate_failed_attempts(self):
+        reply_contexts = []
+
+        def extraction(message, _current_fields, _today):
+            if message == "start":
+                return {
+                    "is_incident": True,
+                    "fields": {
+                        "full_name": "Samira Tazi",
+                        "incident_type": "unrecognized_transaction",
+                        "incident_date": "2026-12-04",
+                        "amount_mad": 2500,
+                    },
+                }
+            return {"is_incident": True, "fields": {"cin": message}}
+
+        agent = self.make_agent(
+            extraction,
+            lambda _message, instruction, context: (
+                reply_contexts.append((instruction, context)) or instruction
+            ),
+        )
+
+        with (
+            patch("agent.bank_tools.find_customer", return_value={"found": False}) as find_customer,
+            patch("agent.bank_tools.escalate_to_human", return_value={"ok": True}) as escalate,
+            patch("agent.bank_tools.create_ticket") as create_ticket,
+        ):
+            first = run_turn(agent, "unknown-cins", "start", today="2026-12-05")
+            second = run_turn(
+                agent,
+                "unknown-cins",
+                "EA246938",
+                today="2026-12-05",
+            )
+            third = run_turn(
+                agent,
+                "unknown-cins",
+                "B967479",
+                today="2026-12-05",
+            )
+
+        self.assertEqual(first["output"]["missing"][0], "cin")
+        self.assertEqual(second["verification_issue"], "customer_not_found")
+        self.assertEqual(second["verification_failures"], 1)
+        self.assertTrue(third["escalated"])
+        self.assertEqual(third["verification_failures"], 2)
+        self.assertEqual(
+            [instruction for instruction, _context in reply_contexts],
+            [
+                "ask_only_for_cin",
+                "ask_customer_to_check_cin",
+                "explain_human_handoff",
+            ],
+        )
+        self.assertIsNone(reply_contexts[2][1]["requested_field"])
+        self.assertEqual(find_customer.call_count, 2)
+        escalate.assert_called_once()
+        create_ticket.assert_not_called()
+
     def test_complete_verified_large_transfer_opens_ticket_and_escalates(self):
         agent = self.make_agent(
             lambda _message, _fields, _today: {

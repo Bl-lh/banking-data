@@ -154,7 +154,17 @@ class OllamaIncidentModelTests(unittest.TestCase):
                     "requested_field": "phone",
                     "reply_style": "arabizi",
                 },
-                "3afak t9der tgoli numro dyal tilifon dialek?",
+                "3afak t9der tgoli ra9m tilifoun dyalek?",
+            ),
+            (
+                "da3et liya la carte",
+                "ask_only_for_cin",
+                {
+                    "status": "needs_clarification",
+                    "requested_field": "cin",
+                    "reply_style": "arabizi",
+                },
+                "3afak t9der tgoli ra9m l-bita9a l-wataniya dyalek?",
             ),
             (
                 "J'ai perdu ma carte",
@@ -178,23 +188,49 @@ class OllamaIncidentModelTests(unittest.TestCase):
 
         chat.assert_not_called()
 
+    def test_verification_and_handoff_replies_are_single_style_and_model_free(self):
+        model = OllamaIncidentModel()
+        cases = [
+            (
+                {
+                    "verification_issue": "customer_not_found",
+                    "verification_field": "cin",
+                    "reply_style": "arabizi",
+                },
+                "ask_customer_to_check_cin",
+                "Ma l9inach ra9m l-bita9a l-wataniya dyalek. 3afak t2ekked mno w 3tina ra9m s7i7.",
+            ),
+            (
+                {"escalated": True, "reply_style": "arabizi"},
+                "explain_human_handoff",
+                "Ma 9dernach n2ekdo mn lma3lomat. Ghadi n7awlo taleb dyalek lmostachar.",
+            ),
+        ]
+
+        with patch.object(model, "_chat") as chat:
+            for context, instruction, expected in cases:
+                with self.subTest(instruction=instruction):
+                    reply = model.write_reply("B967479", instruction, context)
+                    self.assertEqual(reply, expected)
+                    self.assertNotRegex(reply, r"[\u0600-\u06FF]")
+
+        chat.assert_not_called()
+
     def test_reply_uses_workflow_instruction_for_exceptional_cases(self):
         model = OllamaIncidentModel()
 
         with patch.object(model, "_chat", return_value="Please check your CIN.") as chat:
             reply = model.write_reply(
                 "J'ai perdu ma carte",
-                "ask_customer_to_check_cin",
+                "explain_action_failure_and_handoff",
                 {
-                    "status": "needs_clarification",
-                    "verification_issue": "identity_mismatch",
-                    "verification_field": "cin",
                     "reply_style": "french",
+                    "action_error": "ticket creation failed",
                 },
             )
 
         self.assertEqual(reply, "Please check your CIN.")
-        self.assertIn("ask_customer_to_check_cin", chat.call_args.args[1])
+        self.assertIn("explain_action_failure_and_handoff", chat.call_args.args[1])
         self.assertIn('"reply_style": "french"', chat.call_args.args[1])
 
     def test_classifier_calls_tool_and_checks_its_evidence(self):

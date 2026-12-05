@@ -190,7 +190,6 @@ def build_agent(
                 result.update(
                     customer_cin="",
                     customer_record={},
-                    verification_failures=0,
                 )
             result["verification_issue"] = ""
             result["verification_field"] = ""
