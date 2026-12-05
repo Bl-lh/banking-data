@@ -369,19 +369,27 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# En-tête Artefact épuré
-st.markdown(
-    """
-    <div class="artefact-bar">
-      <div>
-        <span class="artefact-brand">artefact<span class="artefact-dot">.</span></span>
-        <span class="artefact-sep">|</span>
-        <span class="artefact-title">Assistant Bancaire</span>
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+# En-tête Artefact × Banque + bouton Nouvelle déclaration bien placé à droite
+h_left, h_right = st.columns([4.2, 1.3], vertical_alignment="center")
+with h_left:
+    st.markdown(
+        """
+        <div class="artefact-bar" style="margin-bottom:0;">
+          <div>
+            <span class="artefact-brand">artefact<span class="artefact-dot">.</span></span>
+            <span class="artefact-sep">|</span>
+            <span class="artefact-title">Service Opposition &amp; Réclamations</span>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+with h_right:
+    if st.button("＋ Nouveau dossier", use_container_width=True):
+        reset_conversation()
+        st.rerun()
+
+st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
 
 api_key = load_api_key()
 if not api_key:
@@ -409,34 +417,34 @@ with chat_box:
         st.markdown(
             """
             <div class="hero-box">
-              <div class="hero-badge">Assistance Incidents Bancaires</div>
+              <div class="hero-badge">Espace Client Bancaire · Maroc</div>
               <div class="hero-title">Bonjour · السلام عليكم</div>
               <div class="hero-sub">
-                Déclarez un problème de carte ou de virement en <b>Darija</b>, <b>Arabizi</b> ou <b>Français</b> —
-                par message, par voix ou en scannant un document.
+                Signalez un incident sur votre <b>carte bancaire</b> ou vos <b>virements</b> en Darija, Arabizi ou Français.
+                Opposition immédiate et ouverture de dossier sécurisé.
               </div>
               <div class="info-grid">
                 <div class="info-card accent-pink">
                   <div class="info-icon">💳</div>
-                  <div class="info-label">Carte perdue ou volée</div>
-                  <div class="info-desc">Opposition immédiate</div>
+                  <div class="info-label">Opposition Carte</div>
+                  <div class="info-desc">Perte ou vol · Blocage immédiat</div>
                 </div>
                 <div class="info-card accent-blue">
                   <div class="info-icon">🏧</div>
-                  <div class="info-label">Carte avalée (GAB)</div>
-                  <div class="info-desc">Déclaration &amp; suivi</div>
+                  <div class="info-label">Incident Guichet (GAB)</div>
+                  <div class="info-desc">Carte retenue au distributeur</div>
                 </div>
                 <div class="info-card">
-                  <div class="info-icon">💸</div>
-                  <div class="info-label">Virement / Transaction</div>
-                  <div class="info-desc">Réclamation sécurisée</div>
+                  <div class="info-icon">🏦</div>
+                  <div class="info-label">Contestation &amp; Virement</div>
+                  <div class="info-desc">Opération non reconnue ou rejetée</div>
                 </div>
               </div>
               <div class="trust-strip">
-                <span>🔒 Données protégées</span>
-                <span>🇲🇦 Darija · Arabizi · Français</span>
-                <span>⚡ Prise en charge immédiate</span>
-                <span>🎙️ Voix &amp; Scan PDF / CIN</span>
+                <span>🔐 Vérification CIN</span>
+                <span>🔒 Conformité bancaire</span>
+                <span>⚡ Opposition immédiate</span>
+                <span>🎙️ Voix &amp; Scan justificatif / PDF</span>
               </div>
             </div>
             """,
@@ -494,7 +502,7 @@ with b_scan:
                         st.error(str(e))
 
 # Champ de saisie client
-if user_msg := st.chat_input("Écrivez votre message en Darija, Arabizi ou Français..."):
+if user_msg := st.chat_input("Décrivez votre incident bancaire (Darija, Arabizi ou Français)..."):
     with st.spinner("..."):
         try:
             process_turn(client, today, user_msg)
