@@ -263,7 +263,7 @@ def process_turn(client: genai.Client, today: str, user_text: str, source_tag: s
     st.session_state.messages.append({"role": "assistant", "content": reply})
 
 
-# ------------------------------------------------------------------ UI Client Pure
+# ------------------------------------------------------------------ UI Client Pro (Artefact)
 st.set_page_config(page_title="artefact. | Assistant Bancaire", page_icon="🏦", layout="centered")
 init_state()
 
@@ -273,33 +273,93 @@ st.markdown(
       header[data-testid="stHeader"] { display: none; }
       section[data-testid="stSidebar"] { display: none; }
       #MainMenu, footer { display: none; }
-      .block-container { padding-top: 1.5rem; padding-bottom: 1rem; max-width: 760px; }
+
+      .stApp { background: #F4F6FB; }
+      .block-container {
+        padding-top: 1.5rem; padding-bottom: 1.5rem; max-width: 900px;
+      }
+
+      /* En-tete Artefact */
       .artefact-bar {
-        display:flex; align-items:center; justify-content:space-between;
-        padding: 1rem 1.4rem; border-radius: 14px;
-        background: #0D1634; color: #FFFFFF; margin-bottom: 1.1rem;
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 1.05rem 1.6rem; border-radius: 16px;
+        background: linear-gradient(135deg, #0D1634 0%, #162452 100%);
+        color: #FFFFFF; margin-bottom: 1rem;
         border-bottom: 4px solid #FF0066;
-        box-shadow: 0 6px 18px rgba(13, 22, 52, 0.14);
+        box-shadow: 0 10px 28px rgba(13, 22, 52, 0.16);
       }
-      .artefact-brand { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.02em; text-transform: lowercase; }
+      .artefact-brand { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; text-transform: lowercase; }
       .artefact-dot { color: #FF0066; }
-      .artefact-sep { color: #569FF7; margin: 0 0.7rem; font-weight: 300; }
-      .artefact-title { font-size: 1rem; font-weight: 500; color: #E2E8F0; }
-      .artefact-tag {
-        font-size: 0.72rem; font-weight: 600; color: #569FF7;
-        background: rgba(86, 159, 247, 0.15); padding: 0.25rem 0.7rem;
-        border-radius: 999px; letter-spacing: 0.05em;
+      .artefact-sep { color: #569FF7; margin: 0 0.75rem; font-weight: 300; }
+      .artefact-title { font-size: 1.02rem; font-weight: 500; color: #F1F5F9; }
+      .artefact-status {
+        display: inline-flex; align-items: center; gap: 0.45rem;
+        font-size: 0.76rem; font-weight: 600; color: #E2E8F0;
+        background: rgba(255, 255, 255, 0.09); padding: 0.3rem 0.75rem;
+        border-radius: 999px; border: 1px solid rgba(86, 159, 247, 0.35);
       }
-      .welcome-empty {
-        text-align: center; padding: 5.5rem 1.5rem; color: #64748B; font-size: 0.95rem;
+      .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22C55E; display: inline-block; }
+
+      /* Carte chat blanche elevee */
+      div[data-testid="stVerticalBlockBorderWrapper"] {
+        background: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 16px !important;
+        box-shadow: 0 4px 18px rgba(13, 22, 52, 0.05) !important;
       }
-      .welcome-empty b { color: #0D1634; font-size: 1.1rem; }
+
+      /* Etat d'accueil professionnel */
+      .hero-box { text-align: center; padding: 2.2rem 1.5rem 1.2rem 1.5rem; }
+      .hero-badge {
+        display: inline-block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
+        color: #FF0066; background: #FFF0F6; padding: 0.25rem 0.75rem;
+        border-radius: 999px; margin-bottom: 0.75rem; text-transform: uppercase;
+      }
+      .hero-title { font-size: 1.55rem; font-weight: 800; color: #0D1634; margin: 0 0 0.45rem 0; }
+      .hero-sub { font-size: 0.96rem; color: #475569; max-width: 540px; margin: 0 auto 1.4rem auto; line-height: 1.5; }
+      .trust-strip {
+        display: flex; justify-content: center; gap: 1.2rem; flex-wrap: wrap;
+        margin-top: 1.6rem; padding-top: 1rem; border-top: 1px solid #F1F5F9;
+        font-size: 0.8rem; color: #64748B; font-weight: 500;
+      }
+
+      /* Boutons propres */
+      .stButton > button, div[data-testid="stPopover"] > button {
+        border-radius: 10px !important;
+        border: 1px solid #D8E0EE !important;
+        background: #FFFFFF !important;
+        color: #0D1634 !important;
+        font-weight: 600 !important;
+        transition: all 0.15s ease !important;
+      }
+      .stButton > button:hover, div[data-testid="stPopover"] > button:hover {
+        border-color: #FF0066 !important;
+        color: #FF0066 !important;
+        background: #FFF7FA !important;
+      }
+      .stButton > button[kind="primary"] {
+        background: #FF0066 !important; color: #FFFFFF !important; border-color: #FF0066 !important;
+      }
+      .stButton > button[kind="primary"]:hover {
+        background: #D90057 !important; color: #FFFFFF !important;
+      }
+
+      /* Bandeau actions client (ticket / blocage) */
+      .client-banner {
+        display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.75rem;
+      }
+      .c-pill {
+        font-size: 0.8rem; font-weight: 600; padding: 0.3rem 0.8rem; border-radius: 999px;
+      }
+      .c-pill-ok { background: #DCFCE7; color: #166534; }
+      .c-pill-lock { background: #FFE4EE; color: #FF0066; }
+      .c-pill-info { background: #E0F2FE; color: #075985; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# En-tête Artefact (100% visible, centré)
+# En-tête Artefact
 st.markdown(
     """
     <div class="artefact-bar">
@@ -308,7 +368,7 @@ st.markdown(
         <span class="artefact-sep">|</span>
         <span class="artefact-title">Assistant Bancaire</span>
       </div>
-      <span class="artefact-tag">AI IS ABOUT PEOPLE</span>
+      <span class="artefact-status"><span class="status-dot"></span> En ligne · 24/7</span>
     </div>
     """,
     unsafe_allow_html=True,
@@ -322,24 +382,66 @@ if not api_key:
 client = get_client(api_key)
 today = dt.date.today().isoformat()
 
-# Zone de chat épurée
-chat_box = st.container(height=460, border=True)
+# Bandeau de statut uniquement si une action bancaire a eu lieu
+pills_html = []
+if st.session_state.blocked:
+    pills_html.append('<span class="c-pill c-pill-lock">🔒 Carte bloquée</span>')
+if st.session_state.ticket_id:
+    pills_html.append(f'<span class="c-pill c-pill-ok">✅ Ticket {st.session_state.ticket_id}</span>')
+if st.session_state.escalated:
+    pills_html.append('<span class="c-pill c-pill-info">📞 Rappel conseiller programmé</span>')
+if pills_html:
+    st.markdown(f'<div class="client-banner">{"".join(pills_html)}</div>', unsafe_allow_html=True)
+
+# Zone de chat principale
+chat_box = st.container(height=470, border=True)
 with chat_box:
     if not st.session_state.messages:
         st.markdown(
-            '<div class="welcome-empty"><b>Bonjour · السلام عليكم</b><br/><br/>'
-            'Déclarez un incident carte ou virement par texte, voix ou document.</div>',
+            """
+            <div class="hero-box">
+              <div class="hero-badge">Assistance Incidents Bancaires</div>
+              <div class="hero-title">Bonjour · السلام عليكم</div>
+              <div class="hero-sub">
+                Déclarez un problème de carte ou de virement en <b>Darija</b>, <b>Arabizi</b> ou <b>Français</b> —
+                par message, par voix ou en scannant un document.
+              </div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
-    for m in st.session_state.messages:
-        with st.chat_message(m["role"]):
-            st.markdown(m["content"])
+        q1, q2, q3 = st.columns(3, gap="small")
+        if q1.button("💳 Carte perdue ou volée", use_container_width=True):
+            process_turn(client, today, "Salam, ma carte bancaire a été perdue ou volée.")
+            st.rerun()
+        if q2.button("🏧 Carte avalée (GAB)", use_container_width=True):
+            process_turn(client, today, "Salam, le guichet automatique (GAB) a avalé ma carte.")
+            st.rerun()
+        if q3.button("💸 Virement / Transaction", use_container_width=True):
+            process_turn(client, today, "Salam, j'ai un problème avec un virement ou une transaction.")
+            st.rerun()
 
-# Barre d'actions simple : Voix + Document/PDF + Reset
-b_voice, b_scan, b_reset = st.columns([1, 1, 0.35])
+        st.markdown(
+            """
+            <div class="trust-strip">
+              <span>🔒 Données protégées</span>
+              <span>🇲🇦 Darija · Arabizi · Français</span>
+              <span>⚡ Opposition immédiate</span>
+              <span>🎙️ Voix & Scan PDF/CIN</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        for m in st.session_state.messages:
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
+
+# Barre d'actions épurée : Voix + Document/PDF + Nouvelle conversation
+b_voice, b_scan, b_reset = st.columns([1, 1, 0.32], gap="small")
 
 with b_voice:
-    with st.popover("🎙️ Voix", use_container_width=True):
+    with st.popover("🎙️ Message vocal", use_container_width=True):
         audio_data, audio_mime = None, "audio/wav"
         if hasattr(st, "audio_input"):
             rec = st.audio_input("Micro")
@@ -358,7 +460,7 @@ with b_voice:
                     st.error(str(e))
 
 with b_scan:
-    with st.popover("📎 Document / PDF", use_container_width=True):
+    with st.popover("📎 Scanner document / PDF", use_container_width=True):
         up_doc = st.file_uploader("Document", type=["jpg", "jpeg", "png", "pdf"], key="up_doc", label_visibility="collapsed")
         if up_doc is not None:
             is_pdf = up_doc.name.lower().endswith(".pdf") or up_doc.type == "application/pdf"
@@ -387,7 +489,7 @@ with b_reset:
         st.rerun()
 
 # Champ de saisie client
-if user_msg := st.chat_input("Écrire un message..."):
+if user_msg := st.chat_input("Écrivez votre message en Darija, Arabizi ou Français..."):
     with st.spinner("..."):
         try:
             process_turn(client, today, user_msg)
