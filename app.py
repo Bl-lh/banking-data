@@ -263,12 +263,15 @@ st.caption("Extraction structurée (Darija arabe / Arabizi / Français) • Vér
 
 with st.sidebar:
     st.header("⚙️ Configuration")
+    _env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if _env_key in ("TA_CLE_ICI", "COLLE_TA_CLE_ICI", "TA_CLE"):
+        _env_key = ""
     api_key = st.text_input(
         "Clé API Gemini (ou GEMINI_API_KEY)",
-        value=os.environ.get("GEMINI_API_KEY", ""),
+        value=_env_key,
         type="password",
-        help="Permet de changer de clé en 2 secondes si le quota arrive à limite pendant la démo.",
-    )
+        help="Colle ta vraie clé (ex: AQ.... ou AIza....). Permet de changer de clé en 2 secondes pendant la démo.",
+    ).strip()
     model = st.selectbox("Modèle extraction", ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"], index=0)
     today = st.date_input("Date de référence (today)", value=dt.date.today()).isoformat()
     use_tools = st.toggle("Activer outils banque (Niveau 3)", value=True)
@@ -377,12 +380,13 @@ with right:
     if st.session_state.escalated:
         st.warning(f"Escaladé à un conseiller humain : **{st.session_state.escalation_id}**")
 
-    rows_table = []
+    md_lines = ["| Champ | Valeur | État |", "|---|---|---|"]
     for f in FIELDS:
         val = st_obj["fields"].get(f)
         state_icon = "✅" if val is not None else ("❗ Manquant" if f in st_obj["missing"] else "—")
-        rows_table.append({"Champ": FIELD_LABELS[f], "Valeur": "—" if val is None else str(val), "État": state_icon})
-    st.dataframe(rows_table, use_container_width=True, hide_index=True)
+        val_str = "—" if val is None else str(val).replace("|", "\\|")
+        md_lines.append(f"| **{FIELD_LABELS[f]}** | `{val_str}` | {state_icon} |")
+    st.markdown("\n".join(md_lines))
 
     st.subheader("🧾 Journal `actions_log.jsonl` (Jury)")
     logs = read_actions_log()
