@@ -254,11 +254,15 @@ def process_turn(client: genai.Client, today: str, user_text: str, source_tag: s
     res = postprocess(parse_json(raw_reply), today, raw_text)
     notes = apply_bank_rules(res, today)
 
-    reply = res.get("reply") or ""
-    if notes:
-        reply = (reply + "\n\n" + "\n".join(notes)).strip()
-    if not reply:
-        reply = "Pouvez-vous préciser les informations manquantes ?"
+    # Si la verification d'identite a echoue ou escalade sans ticket, ne pas dire "declaration enregistree"
+    if notes and not st.session_state.verified:
+        reply = "\n\n".join(notes)
+    else:
+        reply = res.get("reply") or ""
+        if notes:
+            reply = (reply + "\n\n" + "\n".join(notes)).strip()
+        if not reply:
+            reply = "Pouvez-vous préciser les informations manquantes ?"
 
     st.session_state.messages.append({"role": "assistant", "content": reply})
 
