@@ -4,8 +4,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-from incident_tools import classify_incident
-from local_model import OllamaIncidentModel, _strip_thinking
+from core.incident_tools import classify_incident
+from core.local_model import OllamaIncidentModel, _strip_thinking
 
 
 class OllamaIncidentModelTests(unittest.TestCase):

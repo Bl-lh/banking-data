@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from interactive import run_cli
+from scripts.interactive import run_cli
 
 
 class InteractiveCliTests(unittest.TestCase):

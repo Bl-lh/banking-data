@@ -18,7 +18,11 @@ import re
 from banking_schema import FIELDS, normalize_field, required_fields, validate_fields
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_DB_PATH = os.path.join(_HERE, "bank_customers.json")
+_DB_PATH = (
+    os.path.join(_HERE, "data", "bank_customers.json")
+    if os.path.exists(os.path.join(_HERE, "data", "bank_customers.json"))
+    else os.path.join(_HERE, "bank_customers.json")
+)
 LOG_PATH = os.path.join(_HERE, "actions_log.jsonl")
 
 ESCALATION_THRESHOLD_MAD = 10_000

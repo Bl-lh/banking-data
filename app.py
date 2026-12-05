@@ -14,8 +14,8 @@ import datetime as dt
 import streamlit as st
 
 from bank_tools import reset as reset_bank
-from banking_workflow import BankSession, FIELD_LABELS, apply_bank_rules, build_final_reply
-from gemini_service import (
+from core.banking_workflow import BankSession, FIELD_LABELS, apply_bank_rules, build_final_reply
+from core.gemini_service import (
     extract_incident,
     load_api_key,
     load_prompt_assets,

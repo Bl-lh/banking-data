@@ -11,10 +11,11 @@ import os
 import re
 
 from banking_schema import normalize_field, validate_fields
+from core.postprocess import postprocess
 from evaluate import read_jsonl
-from postprocess import postprocess
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(ROOT, "data")
 
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
@@ -65,7 +66,7 @@ Strict security & extraction rules:
 # ------------------------------------------------------------------ config & client
 def load_api_key() -> str:
     """Charge GEMINI_API_KEY depuis .env (local, ignore par Git) ou l'environnement."""
-    env_path = os.path.join(HERE, ".env")
+    env_path = os.path.join(ROOT, ".env")
     if os.path.exists(env_path):
         with open(env_path, encoding="utf-8") as f:
             for line in f:
@@ -114,7 +115,7 @@ def calendar(today: str) -> str:
 
 
 def load_base_system() -> str:
-    with open(os.path.join(HERE, "train.jsonl"), encoding="utf-8") as f:
+    with open(os.path.join(DATA_DIR, "train.jsonl"), encoding="utf-8") as f:
         sys_msg = json.loads(f.readline())["messages"][0]["content"]
     return re.sub(r"\nToday's date is .*$", "", sys_msg).strip()
 
@@ -144,7 +145,7 @@ def pick_shots(train: list[dict], k: int) -> str:
 
 def load_prompt_assets(shots: int = 6) -> tuple[str, str]:
     base = load_base_system()
-    shots_txt = pick_shots(read_jsonl(os.path.join(HERE, "train.jsonl")), shots) if shots else ""
+    shots_txt = pick_shots(read_jsonl(os.path.join(DATA_DIR, "train.jsonl")), shots) if shots else ""
     return base, shots_txt
 
 

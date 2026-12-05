@@ -7,12 +7,12 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from agent import build_agent
+from core.agent import build_agent
 from bank_tools import LOG_PATH
 from banking_schema import FIELDS
-from extractor import MODEL_ID, extract_one, generate_reply
-from interactive import run_cli
-from postprocess import postprocess
+from core.extractor import MODEL_ID, extract_one, generate_reply
+from scripts.interactive import run_cli
+from core.postprocess import postprocess
 
 ARABIZI_HINTS = re.compile(
     r"\b(salam|sbah|msa|dyali|smiti|ism|lbare7|lbar7|lyoum|tser9at|sr9ohali|da3et|tdia3at|"

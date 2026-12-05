@@ -1,12 +1,18 @@
 """Terminal conversation interface for the banking incident agent."""
 from __future__ import annotations
 
+import os
+import sys
 import uuid
 from collections.abc import Callable
 from typing import Any
 
-from agent import ImageAnalyzer, run_image_turn, run_turn
-from local_model import build_local_agent
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from core.agent import ImageAnalyzer, run_image_turn, run_turn
+from core.local_model import build_local_agent
 
 _HELP = (
     "Décrivez votre problème bancaire avec vos mots; l'assistant vous guidera. "

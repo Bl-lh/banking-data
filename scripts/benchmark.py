@@ -32,9 +32,13 @@ import statistics
 import sys
 import time
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+DATA_DIR = os.path.join(ROOT, "data")
+
 from banking_schema import FIELDS, normalize_field
-from evaluate import read_jsonl, score
-from gemini_service import (
+from core.gemini_service import (
     build_system,
     calendar,
     load_base_system,
@@ -42,9 +46,9 @@ from gemini_service import (
     parse_json,
     pick_shots,
 )
-from postprocess import postprocess
+from core.postprocess import postprocess
+from evaluate import read_jsonl, score
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.stdout.reconfigure(encoding="utf-8")
 
 
@@ -189,20 +193,20 @@ def report(summaries, n, shots):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True)
-    ap.add_argument("--input", default=os.path.join(HERE, "dev.jsonl"), help="fichier JSONL d'entree (dev ou test)")
+    ap.add_argument("--input", default=os.path.join(DATA_DIR, "dev.jsonl"), help="fichier JSONL d'entree (dev ou test)")
     ap.add_argument("--n", type=int, default=60, help="nb d'exemples (0 = tous)")
     ap.add_argument("--shots", type=int, default=8, help="nb d'exemples few-shot tirés de train")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--delay", type=float, default=0.0, help="pause en secondes avant chaque appel (anti-429)")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "results"))
     ap.add_argument("--pred-out", help="copier predictions.jsonl du meilleur modele vers ce chemin")
     a = ap.parse_args()
 
     data = read_jsonl(a.input)
     rows = data if a.n <= 0 else random.Random(a.seed).sample(data, min(a.n, len(data)))
     base = load_base_system()
-    shots_txt = pick_shots(read_jsonl(os.path.join(HERE, "train.jsonl")), a.shots) if a.shots else ""
+    shots_txt = pick_shots(read_jsonl(os.path.join(DATA_DIR, "train.jsonl")), a.shots) if a.shots else ""
 
     summaries = []
     for spec in a.models:

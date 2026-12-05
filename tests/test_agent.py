@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from agent import build_agent, run_audio_turn, run_image_turn, run_turn
+from core.agent import build_agent, run_audio_turn, run_image_turn, run_turn
 
 
 class AgentGraphTests(unittest.TestCase):

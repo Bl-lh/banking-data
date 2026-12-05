@@ -9,9 +9,9 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.request import Request, urlopen
 
-from agent import build_agent
+from core.agent import build_agent
 from banking_schema import CITIES, FIELDS, INCIDENT_TYPES, required_fields
-from incident_tools import CLASSIFY_INCIDENT_TOOL, classify_incident
+from core.incident_tools import CLASSIFY_INCIDENT_TOOL, classify_incident
 
 
 _EXTRACTION_SCHEMA = {

@@ -1,7 +1,13 @@
 import argparse
 import json
+import os
 import re
+import sys
 import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from banking_schema import (
     APPLICABLE_BY_TYPE,
@@ -11,10 +17,10 @@ from banking_schema import (
     required_fields,
     validate_fields,
 )
-from extractor import MODEL_ID, extract_batch
+from core.extractor import MODEL_ID, extract_batch
 
 try:
-    from postprocess import postprocess as external_postprocess
+    from core.postprocess import postprocess as external_postprocess
 except ImportError:
     external_postprocess = None
 
@@ -65,7 +71,7 @@ def fallback_postprocess(raw_obj, today, raw_text=""):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input", default="dev.jsonl")
+    ap.add_argument("--input", default=os.path.join(ROOT, "data", "dev.jsonl"))
     ap.add_argument("--output", default="predictions_dev.jsonl")
     ap.add_argument("--model", default=MODEL_ID)
     ap.add_argument("--batch_size", type=int, default=8)
