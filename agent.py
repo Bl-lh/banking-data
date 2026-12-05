@@ -6,8 +6,9 @@ does not assume a model provider or require API credentials.
 from __future__ import annotations
 
 import datetime as dt
-import re
+import mimetypes
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, TypedDict
 
 import bank_tools
@@ -45,6 +46,8 @@ class AgentState(TypedDict, total=False):
     actions: list[dict[str, Any]]
     reply: str
     reply_style: str
+    image_references: list[str]
+    new_image_references: list[str]
     output: dict[str, Any]
 
 
@@ -53,6 +56,9 @@ Extractor = Callable[
     Mapping[str, object],
 ]
 ReplyWriter = Callable[[str, str, Mapping[str, object]], str]
+ReplyStyleDetector = Callable[[str, str | None], str]
+AudioTranscriber = Callable[[bytes, str | None], str]
+ImageAnalyzer = Callable[[bytes, str], str]
 
 _CARD_INCIDENTS = {
     "lost_card",
@@ -63,83 +69,6 @@ _CARD_INCIDENTS = {
 _BLOCKING_INCIDENTS = {"lost_card", "stolen_card", "unrecognized_transaction"}
 _IDENTITY_FIELDS = {"cin", "full_name", "phone", "card_last4"}
 _REPLY_STYLES = {"arabic", "arabizi", "french"}
-_ARABIZI_MARKERS = {
-    "3afak",
-    "3alaykom",
-    "bzzaf",
-    "ch7al",
-    "da3et",
-    "dial",
-    "dialek",
-    "dyal",
-    "dyalek",
-    "dyali",
-    "fewa9ach",
-    "fl",
-    "grissawni",
-    "ism",
-    "katsali",
-    "lbare7",
-    "numro",
-    "salam",
-    "smiti",
-    "smiyti",
-    "t9der",
-    "tgoli",
-    "tilifon",
-    "tser9at",
-    "w9a3",
-    "wach",
-}
-_FRENCH_MARKERS = {
-    "bonjour",
-    "bonsoir",
-    "c etait",
-    "je",
-    "j ai",
-    "m appelle",
-    "ma",
-    "merci",
-    "mon",
-    "montant",
-    "operation",
-    "perdu",
-    "pouvez",
-    "quand",
-    "quel",
-    "telephone",
-    "virement",
-    "votre",
-}
-_AMBIGUOUS_REPLY_MESSAGES = {"merci", "ok", "d accord", "thanks"}
-
-
-def detect_reply_style(message: str, previous_style: str | None = None) -> str:
-    """Choose Arabic script, Arabizi, or French, retaining style on weak turns."""
-    if any("\u0600" <= character <= "\u06ff" for character in message):
-        return "arabic"
-
-    normalized = re.sub(r"[^a-z0-9]+", " ", message.casefold()).strip()
-    if not normalized:
-        return previous_style if previous_style in _REPLY_STYLES else "french"
-    if normalized in _AMBIGUOUS_REPLY_MESSAGES:
-        return previous_style if previous_style in _REPLY_STYLES else "french"
-
-    words = set(normalized.split())
-    arabizi_score = sum(marker in words for marker in _ARABIZI_MARKERS)
-    french_score = sum(
-        marker in normalized if " " in marker else marker in words
-        for marker in _FRENCH_MARKERS
-    )
-    if previous_style in _REPLY_STYLES:
-        if arabizi_score >= 2 and arabizi_score > french_score:
-            return "arabizi"
-        if french_score >= 2 and french_score > arabizi_score:
-            return "french"
-        return previous_style
-    if arabizi_score > french_score:
-        return "arabizi"
-    return "french"
 
 
 def _empty_fields() -> dict[str, Any]:
@@ -186,6 +115,7 @@ def build_agent(
     extractor: Extractor,
     reply_writer: ReplyWriter,
     *,
+    reply_style_detector: ReplyStyleDetector | None = None,
     checkpointer: Any | None = None,
 ) -> Any:
     """Build a checkpointed LangGraph agent.
@@ -193,7 +123,8 @@ def build_agent(
     The extractor returns ``{"is_incident": bool, "fields": {...}}``. It may
     return only newly identified fields; ``None`` values never erase prior
     answers. The reply writer receives the latest customer message, a trusted
-    response instruction, and the current state context.
+    response instruction, and the current state context. An optional style
+    detector selects the reply style before validation or banking actions.
     """
 
     def extract(state: AgentState) -> dict[str, Any]:
@@ -201,6 +132,16 @@ def build_agent(
         if not isinstance(message, str) or not message.strip():
             raise ValueError("user_message must be a non-empty string")
         today = dt.date.fromisoformat(state.get("today", dt.date.today().isoformat())).isoformat()
+        previous_style = state.get("reply_style")
+        reply_style = (
+            reply_style_detector(message, previous_style)
+            if reply_style_detector
+            else previous_style or "french"
+        )
+        if not isinstance(reply_style, str) or reply_style not in _REPLY_STYLES:
+            raise ValueError(
+                "reply_style_detector must return arabic, arabizi, or french"
+            )
         current = _normalized_fields(state.get("fields", {}))
         extracted = extractor(message, current, today)
         if not isinstance(extracted, Mapping):
@@ -233,7 +174,16 @@ def build_agent(
             "fields": updated,
             "is_incident": is_incident,
             "today": today,
+            "reply_style": reply_style,
         }
+        new_image_references = state.get("new_image_references", [])
+        if new_image_references:
+            result["image_references"] = list(
+                dict.fromkeys(
+                    [*state.get("image_references", []), *new_image_references]
+                )
+            )
+            result["new_image_references"] = []
         if changed_identity:
             result.update(identity_verified=False, card_verified=False)
             if "cin" in changed_identity:
@@ -407,7 +357,11 @@ def build_agent(
         if missing or state.get("ticket_id"):
             return updates
 
-        result = bank_tools.create_ticket(fields, today=state["today"])
+        result = bank_tools.create_ticket(
+            fields,
+            today=state["today"],
+            attachments=state.get("image_references", []),
+        )
         actions = _append_action({**state, "actions": updates.get("actions", actions)}, "create_ticket", result)
         updates["actions"] = actions
         if not result.get("ok"):
@@ -432,10 +386,7 @@ def build_agent(
         return updates
 
     def respond(state: AgentState) -> dict[str, Any]:
-        reply_style = detect_reply_style(
-            state.get("user_message", ""),
-            state.get("reply_style"),
-        )
+        reply_style = state.get("reply_style", "french")
         requested_field = ""
         if not state.get("is_incident"):
             instruction = "politely_redirect_out_of_scope"
@@ -519,14 +470,79 @@ def run_turn(
     user_message: str,
     *,
     today: str | None = None,
+    image_references: list[str] | None = None,
 ) -> AgentState:
     """Run one customer turn, retaining state for subsequent calls on this thread."""
     if not thread_id.strip():
         raise ValueError("thread_id must be non-empty")
-    return agent.invoke(
-        {
-            "user_message": user_message,
-            "today": today or dt.date.today().isoformat(),
-        },
-        config={"configurable": {"thread_id": thread_id}},
+    inputs: dict[str, Any] = {
+        "user_message": user_message,
+        "today": today or dt.date.today().isoformat(),
+    }
+    if image_references is not None:
+        inputs["new_image_references"] = image_references
+    return agent.invoke(inputs, config={"configurable": {"thread_id": thread_id}})
+
+
+def run_audio_turn(
+    agent: Any,
+    thread_id: str,
+    audio_data: bytes,
+    transcriber: AudioTranscriber,
+    *,
+    mime_type: str | None = None,
+    today: str | None = None,
+) -> AgentState:
+    """Transcribe one audio message, then process its text as a normal turn."""
+    if not isinstance(audio_data, bytes):
+        raise TypeError("audio_data must be bytes")
+    if not audio_data:
+        raise ValueError("audio_data must not be empty")
+
+    transcript = transcriber(audio_data, mime_type)
+    if not isinstance(transcript, str):
+        raise TypeError("transcriber must return text")
+    transcript = transcript.strip()
+    if not transcript:
+        raise ValueError("transcriber returned an empty transcript")
+
+    return run_turn(agent, thread_id, transcript, today=today)
+
+
+def run_image_turn(
+    agent: Any,
+    thread_id: str,
+    image_path: str | Path,
+    analyzer: ImageAnalyzer,
+    *,
+    user_message: str = "",
+    today: str | None = None,
+) -> AgentState:
+    """Analyze an image, retain its source reference, and process its text."""
+    path = Path(image_path).expanduser().resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("image_path must point to a file")
+    mime_type = mimetypes.guess_type(path.name)[0]
+    if not mime_type or not mime_type.startswith("image/"):
+        raise ValueError("image_path must use a supported image file extension")
+
+    image_text = analyzer(path.read_bytes(), mime_type)
+    if not isinstance(image_text, str):
+        raise TypeError("image analyzer must return text")
+    image_text = image_text.strip()
+    if not image_text:
+        raise ValueError("image analyzer returned no text")
+
+    image_content = f"[Texte relevé de l’image]\n{image_text}"
+    message = (
+        f"{user_message.strip()}\n\n{image_content}"
+        if user_message.strip()
+        else image_content
+    )
+    return run_turn(
+        agent,
+        thread_id,
+        message,
+        today=today,
+        image_references=[str(path)],
     )

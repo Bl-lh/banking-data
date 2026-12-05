@@ -5,10 +5,14 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from agent import run_turn
+from agent import ImageAnalyzer, run_image_turn, run_turn
 from local_model import build_local_agent
 
-_HELP = "Décrivez votre problème bancaire avec vos mots; l'assistant vous guidera."
+_HELP = (
+    "Décrivez votre problème bancaire avec vos mots; l'assistant vous guidera. "
+    "Utilisez /image <chemin> pour joindre une image."
+)
+_IMAGE_COMMAND = "/image"
 _NEW_SESSION = {"/nouveau", "/new"}
 _EXIT_COMMANDS = {"/quitter", "/quit", "/exit"}
 _HELP_COMMANDS = {"/aide", "/help"}
@@ -19,6 +23,7 @@ def run_cli(
     *,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
+    image_analyzer: ImageAnalyzer | None = None,
 ) -> None:
     """Run an interactive terminal session with a persistent conversation thread."""
     workflow = agent or build_local_agent()
@@ -38,6 +43,28 @@ def run_cli(
             continue
         if command in _HELP_COMMANDS:
             output_fn(_HELP)
+            continue
+        if command == _IMAGE_COMMAND or command.startswith(f"{_IMAGE_COMMAND} "):
+            image_path = message[len(_IMAGE_COMMAND):].strip()
+            if len(image_path) >= 2 and image_path[0] == image_path[-1] and image_path[0] in {"'", '"'}:
+                image_path = image_path[1:-1]
+            if not image_path:
+                output_fn("Utilisation : /image <chemin du fichier image>")
+                continue
+            if image_analyzer is None:
+                output_fn("L’analyse d’image n’est pas configurée. Ajoutez l’API locale de vision.")
+                continue
+            try:
+                result = run_image_turn(
+                    workflow,
+                    thread_id,
+                    image_path,
+                    image_analyzer,
+                )
+            except (OSError, ValueError) as error:
+                output_fn(f"Image > Impossible de traiter l’image : {error}")
+                continue
+            output_fn(f"Agent > {result['output']['reply']}")
             continue
         if not message:
             continue

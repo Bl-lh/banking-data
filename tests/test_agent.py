@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from agent import build_agent, run_turn
+from agent import build_agent, run_audio_turn, run_image_turn, run_turn
 
 
 class AgentGraphTests(unittest.TestCase):
-    def make_agent(self, extraction, reply_writer=None):
+    def make_agent(self, extraction, reply_writer=None, reply_style_detector=None):
         def extractor(message, current_fields, today):
             return extraction(message, current_fields, today)
 
@@ -16,7 +18,11 @@ class AgentGraphTests(unittest.TestCase):
                 return reply_writer(message, instruction, context)
             return instruction
 
-        return build_agent(extractor, writer)
+        return build_agent(
+            extractor,
+            writer,
+            reply_style_detector=reply_style_detector,
+        )
 
     def test_out_of_scope_returns_schema_fields_as_null(self):
         agent = self.make_agent(
@@ -82,11 +88,21 @@ class AgentGraphTests(unittest.TestCase):
 
     def test_reply_style_follows_customer_and_survives_ambiguous_short_turns(self):
         styles = []
+        def style_detector(message, previous_style):
+            if message.startswith("salam"):
+                return "arabizi"
+            if message == "merci":
+                return previous_style or "french"
+            if "السلام" in message:
+                return "arabic"
+            return "french"
+
         agent = self.make_agent(
             lambda _message, _fields, _today: {"is_incident": False, "fields": {}},
             lambda _message, _instruction, context: (
                 styles.append(context["reply_style"]) or context["reply_style"]
             ),
+            reply_style_detector=style_detector,
         )
 
         first = run_turn(
@@ -119,6 +135,82 @@ class AgentGraphTests(unittest.TestCase):
         self.assertEqual(arabic["reply_style"], "arabic")
         self.assertEqual(french["reply_style"], "french")
         self.assertEqual(styles, ["arabizi", "arabizi", "arabic", "french"])
+
+    def test_audio_turn_transcribes_before_using_the_existing_workflow(self):
+        received_messages = []
+        agent = self.make_agent(
+            lambda message, _fields, _today: (
+                received_messages.append(message)
+                or {"is_incident": False, "fields": {}}
+            )
+        )
+        received_audio = []
+
+        def transcriber(audio_data, mime_type):
+            received_audio.append((audio_data, mime_type))
+            return "  ضاعت ليا البطاقة  "
+
+        result = run_audio_turn(
+            agent,
+            "audio-session",
+            b"recorded audio",
+            transcriber,
+            mime_type="audio/webm",
+            today="2026-12-05",
+        )
+
+        self.assertEqual(received_audio, [(b"recorded audio", "audio/webm")])
+        self.assertEqual(received_messages, ["ضاعت ليا البطاقة"])
+        self.assertEqual(result["user_message"], "ضاعت ليا البطاقة")
+        self.assertEqual(result["output"]["status"], "out_of_scope")
+
+    def test_audio_turn_rejects_empty_audio_or_transcription(self):
+        agent = self.make_agent(
+            lambda _message, _fields, _today: {"is_incident": False, "fields": {}}
+        )
+        transcriber = lambda _audio, _mime_type: " "
+
+        with self.assertRaises(ValueError):
+            run_audio_turn(agent, "empty-audio", b"", transcriber)
+        with self.assertRaises(ValueError):
+            run_audio_turn(agent, "empty-transcript", b"audio", transcriber)
+
+    def test_image_turn_analyzes_image_and_retains_source_reference(self):
+        seen_messages = []
+        seen_images = []
+        agent = self.make_agent(
+            lambda message, _fields, _today: (
+                seen_messages.append(message)
+                or {"is_incident": False, "fields": {}}
+            )
+        )
+
+        def analyzer(image_data, mime_type):
+            seen_images.append((image_data, mime_type))
+            return "Le virement de 1 500 MAD n'est pas arrivé."
+
+        with TemporaryDirectory() as directory:
+            image_path = Path(directory) / "preuve.png"
+            image_path.write_bytes(b"fake png bytes")
+            result = run_image_turn(
+                agent,
+                "image-session",
+                image_path,
+                analyzer,
+                user_message="Voici le reçu.",
+                today="2026-12-05",
+            )
+
+            self.assertEqual(seen_images, [(b"fake png bytes", "image/png")])
+            self.assertEqual(
+                seen_messages,
+                [
+                    "Voici le reçu.\n\n"
+                    "[Texte relevé de l’image]\n"
+                    "Le virement de 1 500 MAD n'est pas arrivé."
+                ],
+            )
+            self.assertEqual(result["image_references"], [str(image_path.resolve())])
 
     def test_missing_fields_follow_each_incident_type(self):
         common_missing = ["full_name", "cin", "phone", "incident_date"]
@@ -217,7 +309,14 @@ class AgentGraphTests(unittest.TestCase):
                 return_value={"ok": True, "ticket_id": "INC-00002"},
             ) as create_ticket,
         ):
-            first = run_turn(agent, "two-turn", "first", today="2026-12-05")
+            image_reference = r"C:\cases\receipt.png"
+            first = run_turn(
+                agent,
+                "two-turn",
+                "first",
+                today="2026-12-05",
+                image_references=[image_reference],
+            )
             second = run_turn(agent, "two-turn", "second", today="2026-12-05")
 
         self.assertIn("phone", first["output"]["missing"])
@@ -227,6 +326,10 @@ class AgentGraphTests(unittest.TestCase):
         find_customer.assert_called_once_with("BJ482910")
         block.assert_called_once_with("BJ482910", "4821")
         create_ticket.assert_called_once()
+        self.assertEqual(
+            create_ticket.call_args.kwargs["attachments"],
+            [image_reference],
+        )
 
     def test_mismatch_escalates_after_second_verification_attempt(self):
         agent = self.make_agent(

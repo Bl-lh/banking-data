@@ -55,6 +55,29 @@ class InteractiveCliTests(unittest.TestCase):
         run_turn.assert_not_called()
         self.assertTrue(any("Décrivez votre problème bancaire" in text for text in displayed))
 
+    def test_image_command_uses_the_configured_analyzer(self):
+        messages = iter(["/image C:\\photos\\recu.png", "/quitter"])
+        displayed = []
+        graph = object()
+        analyzer = lambda _image, _mime_type: "texte extrait"
+
+        with patch(
+            "interactive.run_image_turn",
+            return_value={"output": {"reply": "Quel est votre CIN ?"}},
+        ) as run_image_turn:
+            run_cli(
+                graph,
+                input_fn=lambda _prompt: next(messages),
+                output_fn=displayed.append,
+                image_analyzer=analyzer,
+            )
+
+        run_image_turn.assert_called_once()
+        self.assertIs(run_image_turn.call_args.args[0], graph)
+        self.assertEqual(run_image_turn.call_args.args[2], "C:\\photos\\recu.png")
+        self.assertIs(run_image_turn.call_args.args[3], analyzer)
+        self.assertEqual(displayed, ["Agent > Quel est votre CIN ?"])
+
 
 if __name__ == "__main__":
     unittest.main()

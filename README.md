@@ -137,11 +137,11 @@ in-memory checkpointer retains the declaration for that thread while the process
 is running. Required fields come from the incident type, and the reply writer
 receives only the next missing field to ask for; the returned `missing` list
 still contains every required field that remains incomplete.
-The interactive workflow remembers whether the customer is using Arabic script,
-Arabizi, or French, including when a short follow-up such as "merci" does not
-reveal a new style. The local model uses fixed, localized replies for ordinary
-missing-field questions, completed declarations, and out-of-scope requests;
-model-generated replies are reserved for verification and handoff cases.
+On each turn, the local LLM selects Arabic script, Arabizi, or French using a
+structured response; the workflow retains that choice for short follow-ups
+such as "merci". Fixed localized replies are used for ordinary missing-field
+questions, completed declarations, and out-of-scope requests. Model-generated
+replies are reserved for verification and handoff cases.
 
 The terminal interface is available with `python interactive.py`. The customer
 starts with a free-form message; no incident menu or scripted complaint is
@@ -171,3 +171,34 @@ agent = build_local_agent()
 result = run_turn(agent, "demo-session", "J'ai perdu ma carte hier")
 print(result["output"])
 ```
+
+### Audio transcription integration
+
+`run_audio_turn()` accepts recorded audio bytes and an injected transcription
+callback. The callback receives the bytes and optional MIME type and must return
+plain transcribed text; that text is then passed through the same
+`run_turn()` workflow as typed input. Once an audio API is available, adapt it
+to this callback. Microphone capture and the API-specific request are not
+configured until that integration is supplied.
+
+```python
+from agent import run_audio_turn
+
+result = run_audio_turn(
+    agent,
+    "demo-session",
+    audio_bytes,
+    transcribe_audio,  # (audio_bytes, mime_type) -> transcript
+    mime_type="audio/webm",
+)
+print(result["output"])
+```
+
+### Image attachment integration
+
+The terminal accepts `/image <path>` to submit a local image. Configure a local
+vision callback with the signature `(image_bytes, mime_type) -> extracted_text`
+when calling `run_cli(..., image_analyzer=callback)`. The extracted text is
+passed through the normal workflow, and the original source path is retained as
+a ticket attachment reference. The image is not copied into the repository.
+Image analysis is unavailable until a local vision API is connected.

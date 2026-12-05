@@ -83,10 +83,16 @@ def block_card(cin: str, card_last4: str) -> dict:
     return _log("block_card", {"cin": cin, "card_last4": card_last4}, res)
 
 
-def create_ticket(declaration: dict, today: str | None = None) -> dict:
+def create_ticket(
+    declaration: dict,
+    today: str | None = None,
+    attachments: list[str] | None = None,
+) -> dict:
     """Open an incident ticket. `declaration` uses the same 8 fields as the dataset.
-    Refused if a required field is missing or a value breaks the format rules."""
+    Refused if a required field is missing or a value breaks the format rules.
+    Attachments are local source-file references retained with the ticket."""
     today = today or dt.date.today().isoformat()
+    attachments = list(attachments or [])
     fields = {f: declaration.get(f) for f in FIELDS}
     itype = normalize_field("incident_type", fields.get("incident_type"))
     missing = [f for f in required_fields(itype) if fields.get(f) in (None, "")]
@@ -98,9 +104,13 @@ def create_ticket(declaration: dict, today: str | None = None) -> dict:
     else:
         _counter["ticket"] += 1
         tid = f"INC-{_counter['ticket']:05d}"
-        _tickets.append({"ticket_id": tid, **fields})
+        _tickets.append({"ticket_id": tid, **fields, "attachments": attachments})
         res = {"ok": True, "ticket_id": tid}
-    return _log("create_ticket", {"declaration": declaration, "today": today}, res)
+    return _log(
+        "create_ticket",
+        {"declaration": declaration, "today": today, "attachments": attachments},
+        res,
+    )
 
 
 def escalate_to_human(reason: str, cin: str | None = None) -> dict:
@@ -122,10 +132,11 @@ TOOL_SPECS = [
                     "properties": {"cin": {"type": "string"}, "card_last4": {"type": "string"}},
                     "required": ["cin", "card_last4"]}},
     {"name": "create_ticket",
-     "description": "Open an incident ticket once the declaration is complete and verified.",
+     "description": "Open a verified incident ticket and retain optional local attachment references.",
      "parameters": {"type": "object",
                     "properties": {"declaration": {"type": "object", "description": "the 8 fields"},
-                                   "today": {"type": "string", "description": "YYYY-MM-DD"}},
+                                   "today": {"type": "string", "description": "YYYY-MM-DD"},
+                                   "attachments": {"type": "array", "items": {"type": "string"}}},
                     "required": ["declaration"]}},
     {"name": "escalate_to_human",
      "description": "Hand the case to a human advisor (identity cannot be verified, large amount, etc.).",

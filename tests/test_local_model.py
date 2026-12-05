@@ -9,6 +9,28 @@ from local_model import OllamaIncidentModel, _strip_thinking
 
 
 class OllamaIncidentModelTests(unittest.TestCase):
+    def test_reply_style_is_selected_by_the_model_with_previous_style_context(self):
+        model = OllamaIncidentModel()
+
+        with patch.object(model, "_chat", return_value='{"reply_style":"arabizi"}') as chat:
+            style = model.detect_reply_style(
+                "merci, l carte dyali ضاعت",
+                "french",
+            )
+
+        self.assertEqual(style, "arabizi")
+        self.assertIn('"previous_style": "french"', chat.call_args.args[1])
+        self.assertIsInstance(chat.call_args.kwargs["response_format"], dict)
+
+    def test_reply_style_rejects_an_unsupported_model_result(self):
+        model = OllamaIncidentModel()
+
+        with (
+            patch.object(model, "_chat", return_value='{"reply_style":"english"}'),
+            self.assertRaises(ValueError),
+        ):
+            model.detect_reply_style("Hello", None)
+
     def test_extract_decodes_structured_model_response(self):
         model = OllamaIncidentModel()
         response = json.dumps(
