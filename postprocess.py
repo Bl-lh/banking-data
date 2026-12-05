@@ -339,13 +339,14 @@ def find_card_last4_in_text(text: str) -> str | None:
 
 
 def fix_incident_type_darija(itype: str | None, text: str) -> str | None:
-    """Corrige les confusions Darija fréquentes (ex: تسرطات=avalée vs تسرقات=volée, دوهالي=volée)."""
+    """Corrige les confusions Darija fréquentes sans écraser une vraie transaction/virement."""
     if not text or itype is None:
         return itype
     low = text.lower()
     if re.search(r"تسرطات|تبلعات|بلع\s+ليا|tbl3at|bla3\s+liya|ble3|swallow|aval[ée]|coinc[ée]e?\s+dans\s+le\s+distributeur", low):
         return "card_swallowed_atm"
-    if re.search(r"دوهالي|دوها\s+ليا|كريساوني|grissawni|dawhali|tser9at|sr9ohali|ser9ohali|سرقوها|تسرقات", low) and itype == "lost_card":
+    has_tx_words = bool(re.search(r"virement|تحويل|transaction|pr[ée]l[èe]vement|خصم|khasm|flous|فلوس|درهم|dirham|\bdh\b", low))
+    if re.search(r"دوهالي|دوها\s+ليا|كريساوني|grissawni|dawhali|tser9at|sr9ohali|ser9ohali|سرقوها|تسرقات", low) and not has_tx_words:
         return "stolen_card"
     if re.search(r"khasmou\s+liya|khasmo\s+liya|خصمو\s+ليا|تخصم\s+ليا|خصم\s+ديال", low) and itype in ("lost_card", "stolen_card"):
         return "unrecognized_transaction"
