@@ -32,9 +32,9 @@ import statistics
 import sys
 import time
 
-from banking_schema import (APPLICABLE_BY_TYPE, CITIES, FIELDS, norm_amount, norm_city,
-                            norm_type, normalize_field, required_fields, validate_fields)
+from banking_schema import FIELDS, normalize_field
 from evaluate import read_jsonl, score
+from postprocess import postprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.stdout.reconfigure(encoding="utf-8")
@@ -57,6 +57,8 @@ Extra rules:
 - Numbers may be written in words (Darija, arabizi, French): convert them to digits (amounts and phone digits).
 - An account balance ("solde", "rasid", "الرصيد") or any other number is NOT amount_mad.
 - "1.500 DH" and "1 500 DH" = 1500 ; "250,50 DH" = 250.5. Return amount_mad as a JSON number.
+- Darija precision: "تسرطات" / "تبلعات" / "بلع ليا" / "tbl3at" / "bla3" = card_swallowed_atm (NOT stolen_card). "تسرقات" / "دوهالي" / "كريساوني" / "grissawni" / "tser9at" = stolen_card.
+- Copy full_name VERBATIM in the SAME script/alphabet as the customer wrote it (NEVER transliterate Arabic to Latin or vice versa).
 - Use the CALENDAR below to resolve dates. Never compute dates yourself.
 - Answer with ONE JSON object only.
 """
@@ -176,58 +178,29 @@ def parse_json(text):
         return None
 
 
-def clean(pred, today):
-    """Normalise, valide, supprime les champs non applicables, recalcule missing/status en Python."""
-    pred = pred if isinstance(pred, dict) else {}
-    raw = pred.get("fields") if isinstance(pred.get("fields"), dict) else {}
-    reply = pred.get("reply", "")
-    if pred.get("status") == "out_of_scope":
-        return {"status": "out_of_scope", "fields": {f: None for f in FIELDS}, "missing": [], "reply": reply}
-
-    f = {}
-    for k in FIELDS:
-        v = raw.get(k)
-        if v is None or (isinstance(v, str) and v.strip().lower() in ("", "null", "none")):
-            f[k] = None
-        elif k == "full_name":
-            f[k] = re.sub(r"\s+", " ", str(v)).strip()
-        elif k == "city":
-            c = norm_city(v)
-            f[k] = c if c in CITIES else None
-        elif k == "amount_mad":
-            f[k] = norm_amount(v)
-        elif k == "incident_type":
-            f[k] = norm_type(v)
-        else:
-            f[k] = normalize_field(k, v)
-
-    for k in validate_fields(f, today):  # valeur invalide -> null (mieux que faux)
-        f[k] = None
-    t = f["incident_type"]
-    if t in APPLICABLE_BY_TYPE:
-        for k in FIELDS:
-            if k not in APPLICABLE_BY_TYPE[t]:
-                f[k] = None
-    missing = [k for k in required_fields(t) if f[k] is None]
-    return {"status": "needs_clarification" if missing else "complete",
-            "fields": f, "missing": missing, "reply": reply}
+def clean(pred, today, raw_text=""):
+    """Wrapper vers postprocess.postprocess (normalisation, validation, fallbacks, missing/status)."""
+    return postprocess(pred, today, raw_text)
 
 
 # --------------------------------------------------------------------- run
-def run_model(spec, rows, base, shots_txt, workers, outdir):
+def run_model(spec, rows, base, shots_txt, workers, outdir, delay=0.0):
     call = make_backend(spec)
 
     def one(row):
         sys_p = build_system(base, shots_txt, row["today"])
         user = user_message(row)
         t0, text, err = time.time(), "", None
-        for attempt in range(3):
+        for attempt in range(6):
             try:
+                if delay > 0 and attempt == 0:
+                    time.sleep(delay)
                 text, err = call(sys_p, user, row) or "", None
                 break
-            except Exception as e:  # quota, reseau...
+            except Exception as e:  # quota 429, reseau...
                 err = repr(e)[:300]
-                time.sleep(2 ** (attempt + 1))
+                wait = min(60, 4 * (2 ** attempt)) if "429" in err or "RESOURCE_EXHAUSTED" in err else 2 ** (attempt + 1)
+                time.sleep(wait)
         return row, text, time.time() - t0, err
 
     results = []
@@ -238,35 +211,39 @@ def run_model(spec, rows, base, shots_txt, workers, outdir):
                 print(f"  {spec}: {i}/{len(rows)}", flush=True)
 
     raw_preds, post_preds, errors, lat = [], [], [], []
+    has_gold = bool(rows) and "gold" in rows[0]
     for row, text, t, err in results:
         lat.append(t)
         if err:
             errors.append({"id": row["id"], "error": err})
         raw_preds.append({"id": row["id"], "output": text})
-        post_preds.append({"id": row["id"], **clean(parse_json(text), row["today"])})
+        raw_text = "\n".join(row["user_turns"]) if "user_turns" in row else row.get("text", "")
+        post_preds.append({"id": row["id"], **postprocess(parse_json(text), row["today"], raw_text)})
 
-    m_raw, m_post = score(rows, raw_preds), score(rows, post_preds)
+    m_raw = score(rows, raw_preds) if has_gold else None
+    m_post = score(rows, post_preds) if has_gold else None
 
     os.makedirs(outdir, exist_ok=True)
     dump = lambda name, data: open(os.path.join(outdir, name), "w", encoding="utf-8").write(
         "\n".join(json.dumps(x, ensure_ascii=False) for x in data) + "\n")
     dump("predictions.jsonl", post_preds)
     dump("raw_outputs.jsonl", raw_preds)
-    # erreurs champ par champ pour l'analyse
-    diffs = []
-    for row, p in zip(rows, post_preds):
-        g = row["gold"]
-        bad = {k: {"gold": g["fields"][k], "pred": p["fields"][k]} for k in FIELDS
-               if normalize_field(k, g["fields"][k]) != normalize_field(k, p["fields"][k])}
-        if bad or g["status"] != p["status"]:
-            diffs.append({"id": row["id"], "style": row["style"], "tags": row["tags"],
-                          "user_turns": row["user_turns"], "status": [g["status"], p["status"]], "fields": bad})
-    dump("errors.jsonl", diffs)
+    if has_gold:
+        diffs = []
+        for row, p in zip(rows, post_preds):
+            g = row["gold"]
+            bad = {k: {"gold": g["fields"][k], "pred": p["fields"][k]} for k in FIELDS
+                   if normalize_field(k, g["fields"][k]) != normalize_field(k, p["fields"][k])}
+            if bad or g["status"] != p["status"]:
+                diffs.append({"id": row["id"], "style": row.get("style"), "tags": row.get("tags", []),
+                              "user_turns": row["user_turns"], "status": [g["status"], p["status"]], "fields": bad})
+        dump("errors.jsonl", diffs)
     dump("api_errors.jsonl", errors)
 
     lat.sort()
     return {"model": spec, "raw": m_raw, "post": m_post, "api_errors": len(errors),
-            "lat_p50": statistics.median(lat), "lat_p95": lat[int(0.95 * (len(lat) - 1))]}
+            "lat_p50": statistics.median(lat), "lat_p95": lat[int(0.95 * (len(lat) - 1))],
+            "preds": post_preds}
 
 
 def report(summaries, n, shots):
@@ -297,32 +274,46 @@ def report(summaries, n, shots):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True)
-    ap.add_argument("--n", type=int, default=60, help="nb d'exemples dev (0 = tous)")
+    ap.add_argument("--input", default=os.path.join(HERE, "dev.jsonl"), help="fichier JSONL d'entree (dev ou test)")
+    ap.add_argument("--n", type=int, default=60, help="nb d'exemples (0 = tous)")
     ap.add_argument("--shots", type=int, default=8, help="nb d'exemples few-shot tirés de train")
-    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--delay", type=float, default=0.0, help="pause en secondes avant chaque appel (anti-429)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument("--pred-out", help="copier predictions.jsonl du meilleur modele vers ce chemin")
     a = ap.parse_args()
 
-    dev = read_jsonl(os.path.join(HERE, "dev.jsonl"))
-    rows = dev if a.n <= 0 else random.Random(a.seed).sample(dev, min(a.n, len(dev)))
+    data = read_jsonl(a.input)
+    rows = data if a.n <= 0 else random.Random(a.seed).sample(data, min(a.n, len(data)))
     base = load_base_system()
     shots_txt = pick_shots(read_jsonl(os.path.join(HERE, "train.jsonl")), a.shots) if a.shots else ""
 
     summaries = []
     for spec in a.models:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", spec)
-        s = run_model(spec, rows, base, shots_txt, a.workers, os.path.join(a.out, safe))
+        s = run_model(spec, rows, base, shots_txt, a.workers, os.path.join(a.out, safe), delay=a.delay)
         summaries.append(s)
-        print(f"  -> score post {s['post']['score']:.1f} | brut {s['raw']['score']:.1f} | "
-              f"p50 {s['lat_p50']:.1f}s | erreurs API {s['api_errors']}")
+        if s["post"]:
+            print(f"  -> score post {s['post']['score']:.1f} | brut {s['raw']['score']:.1f} | "
+                  f"p50 {s['lat_p50']:.1f}s | erreurs API {s['api_errors']}")
+        else:
+            print(f"  -> {len(s['preds'])} predictions generees | p50 {s['lat_p50']:.1f}s | erreurs API {s['api_errors']}")
 
-    md = report(summaries, len(rows), a.shots)
-    os.makedirs(a.out, exist_ok=True)
-    with open(os.path.join(a.out, "summary.md"), "w", encoding="utf-8") as f:
-        f.write(md)
-    print("\n" + md)
-    print(f"Détails : {a.out}/<modele>/errors.jsonl  |  Résumé : {a.out}/summary.md")
+    if summaries and summaries[0]["post"]:
+        md = report(summaries, len(rows), a.shots)
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, "summary.md"), "w", encoding="utf-8") as f:
+            f.write(md)
+        print("\n" + md)
+        print(f"Détails : {a.out}/<modele>/errors.jsonl  |  Résumé : {a.out}/summary.md")
+
+    if a.pred_out and summaries:
+        best = summaries[0]
+        with open(a.pred_out, "w", encoding="utf-8") as f:
+            for p in best["preds"]:
+                f.write(json.dumps(p, ensure_ascii=False) + "\n")
+        print(f"Predictions ecrites dans : {a.pred_out}")
 
 
 if __name__ == "__main__":

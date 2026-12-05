@@ -98,7 +98,7 @@ def run_chat(model: str, today: str, use_tools: bool, shots: int):
             sess["turns"].pop()
             continue
 
-        res = clean(parse_json(raw_text), today)
+        res = clean(parse_json(raw_text), today, "\n".join(sess["turns"]))
         fields = res["fields"]
         actions = []
         note = ""
