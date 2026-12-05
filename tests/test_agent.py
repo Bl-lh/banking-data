@@ -80,6 +80,46 @@ class AgentGraphTests(unittest.TestCase):
         self.assertEqual(reply_contexts[0]["missing"], ["full_name"])
         self.assertEqual(reply_contexts[1]["missing"], ["cin"])
 
+    def test_reply_style_follows_customer_and_survives_ambiguous_short_turns(self):
+        styles = []
+        agent = self.make_agent(
+            lambda _message, _fields, _today: {"is_incident": False, "fields": {}},
+            lambda _message, _instruction, context: (
+                styles.append(context["reply_style"]) or context["reply_style"]
+            ),
+        )
+
+        first = run_turn(
+            agent,
+            "reply-style",
+            "salam 3alaykom, da3et liya la carte w9a3 hadchi lbare7",
+            today="2026-12-05",
+        )
+        second = run_turn(
+            agent,
+            "reply-style",
+            "merci",
+            today="2026-12-05",
+        )
+        arabic = run_turn(
+            agent,
+            "reply-style-arabic",
+            "السلام، ضاعت ليا البطاقة",
+            today="2026-12-05",
+        )
+        french = run_turn(
+            agent,
+            "reply-style-french",
+            "Bonjour, j'ai perdu ma carte hier",
+            today="2026-12-05",
+        )
+
+        self.assertEqual(first["reply_style"], "arabizi")
+        self.assertEqual(second["reply_style"], "arabizi")
+        self.assertEqual(arabic["reply_style"], "arabic")
+        self.assertEqual(french["reply_style"], "french")
+        self.assertEqual(styles, ["arabizi", "arabizi", "arabic", "french"])
+
     def test_missing_fields_follow_each_incident_type(self):
         common_missing = ["full_name", "cin", "phone", "incident_date"]
         expected = {
