@@ -284,20 +284,39 @@ init_state()
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 1.2rem; padding-bottom: 1rem; max-width: 1200px; }
-      .artefact-bar { display:flex; align-items:center; justify-content:space-between;
-                      padding: 0.75rem 1.25rem; border-radius: 10px;
-                      background: #111318; color: #FFFFFF; margin-bottom: 1rem;
-                      border-left: 5px solid #FF3B4E; }
-      .artefact-brand { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.08em; }
-      .artefact-dot { color: #FF3B4E; }
-      .artefact-title { font-size: 0.95rem; font-weight: 500; color: #D1D5DB; margin-left: 0.75rem; }
-      .pill { display:inline-block; padding: 0.18rem 0.6rem; border-radius: 999px;
+      .block-container { padding-top: 1rem; padding-bottom: 1rem; max-width: 1180px; }
+      .artefact-bar {
+        display:flex; align-items:center; justify-content:space-between;
+        padding: 0.85rem 1.35rem; border-radius: 12px;
+        background: #0D1634; color: #FFFFFF; margin-bottom: 1.1rem;
+        border-bottom: 3px solid #FF0066;
+        box-shadow: 0 4px 14px rgba(13, 22, 52, 0.12);
+      }
+      .artefact-brand { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; text-transform: lowercase; }
+      .artefact-dot { color: #FF0066; }
+      .artefact-sep { color: #569FF7; margin: 0 0.65rem; font-weight: 300; }
+      .artefact-title { font-size: 0.95rem; font-weight: 500; color: #E2E8F0; }
+      .artefact-tag {
+        font-size: 0.72rem; font-weight: 600; color: #569FF7;
+        background: rgba(86, 159, 247, 0.14); padding: 0.22rem 0.65rem;
+        border-radius: 999px; letter-spacing: 0.04em;
+      }
+      .pill { display:inline-block; padding: 0.22rem 0.7rem; border-radius: 999px;
               font-size: 0.76rem; font-weight: 600; margin-right: 0.35rem; }
       .pill-ok { background:#DCFCE7; color:#166534; }
       .pill-warn { background:#FEF3C7; color:#92400E; }
-      .pill-err { background:#FFE4E6; color:#BE123C; }
-      .pill-dark { background:#F3F4F6; color:#111318; }
+      .pill-err { background:#FFE4EE; color:#FF0066; }
+      .pill-navy { background:#EEF2FA; color:#0D1634; }
+      .field-table { width: 100%; border-collapse: collapse; margin-top: 0.65rem; font-size: 0.88rem; }
+      .field-table th { text-align:left; padding: 0.48rem 0.6rem; color:#0D1634; font-weight:700;
+                        border-bottom: 2px solid #0D1634; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .field-table td { padding: 0.48rem 0.6rem; border-bottom: 1px solid #E5E9F2; color:#0D1634; }
+      .field-table tr:nth-child(even) td { background: #F8FAFD; }
+      .val-chip { font-family: monospace; background: #EEF2FA; color: #0D1634;
+                  padding: 0.12rem 0.42rem; border-radius: 5px; font-size: 0.84rem; }
+      .val-empty { color: #94A3B8; }
+      .act-row { font-size: 0.82rem; padding: 0.35rem 0.55rem; margin-top: 0.3rem;
+                 border-radius: 7px; background: #F4F6FB; border-left: 3px solid #569FF7; color: #0D1634; }
       #MainMenu, footer { visibility: hidden; }
     </style>
     """,
@@ -330,9 +349,11 @@ st.markdown(
     """
     <div class="artefact-bar">
       <div>
-        <span class="artefact-brand">ARTEFACT<span class="artefact-dot">.</span></span>
+        <span class="artefact-brand">artefact<span class="artefact-dot">.</span></span>
+        <span class="artefact-sep">|</span>
         <span class="artefact-title">Agent Bancaire Darija</span>
       </div>
+      <span class="artefact-tag">AI IS ABOUT PEOPLE</span>
     </div>
     """,
     unsafe_allow_html=True,
@@ -344,17 +365,17 @@ if not api_key:
 
 client = get_client(api_key)
 
-left, right = st.columns([1.3, 1], gap="large")
+left, right = st.columns([1.28, 1], gap="large")
 
 # ========================================================== COLONNE GAUCHE : CHAT
 with left:
-    chat_box = st.container(height=440, border=True)
+    chat_box = st.container(height=445, border=True)
     with chat_box:
         for m in st.session_state.messages:
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
 
-    b_voice, b_scan, b_reset = st.columns([1, 1, 0.55])
+    b_voice, b_scan, b_reset = st.columns([1, 1, 0.45])
 
     with b_voice:
         with st.popover("🎙️ Voix", use_container_width=True):
@@ -427,7 +448,7 @@ with right:
         else:
             pill = f'<span class="pill pill-warn">{len(missing)} manquant(s)</span>'
 
-        id_pill = '<span class="pill pill-ok">Vérifié</span>' if st.session_state.verified else '<span class="pill pill-dark">Non vérifié</span>'
+        id_pill = '<span class="pill pill-ok">Vérifié</span>' if st.session_state.verified else '<span class="pill pill-navy">Non vérifié</span>'
         blk_pill = '<span class="pill pill-err">🔒 Bloquée</span>' if st.session_state.blocked else ""
         st.markdown(f"{pill}{id_pill}{blk_pill}", unsafe_allow_html=True)
 
@@ -436,27 +457,38 @@ with right:
         if st.session_state.escalated:
             st.warning(f"Escalade : **{st.session_state.escalation_id}**")
 
-        md_lines = ["| Champ | Valeur |", "|---|---|"]
+        rows_html = []
         for f in FIELDS:
             val = fields.get(f)
             if f == "incident_type" and val in INCIDENT_LABELS:
-                display = INCIDENT_LABELS[val]
+                cell = f"<b>{INCIDENT_LABELS[val]}</b>"
             elif f == "amount_mad" and val is not None:
-                display = f"**{val:g} DH**"
+                cell = f'<span class="val-chip">{val:g} DH</span>'
             elif f == "card_last4" and val is not None:
-                display = f"`**** {val}`"
+                cell = f'<span class="val-chip">**** {val}</span>'
             elif val is not None:
-                display = f"`{str(val).replace('|', '/')}`"
+                safe_v = str(val).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                cell = f'<span class="val-chip">{safe_v}</span>'
             else:
-                display = "—"
+                cell = '<span class="val-empty">—</span>'
             mark = "✅" if val is not None else ("❗" if f in missing else "")
-            md_lines.append(f"| {FIELD_LABELS[f]} | {display} {mark} |")
-        st.markdown("\n".join(md_lines))
+            rows_html.append(f"<tr><td><b>{FIELD_LABELS[f]}</b></td><td>{cell}</td><td style='text-align:right;'>{mark}</td></tr>")
+
+        st.markdown(
+            '<table class="field-table">'
+            '<thead><tr><th>Champ</th><th>Valeur</th><th></th></tr></thead>'
+            f'<tbody>{"".join(rows_html)}</tbody></table>',
+            unsafe_allow_html=True,
+        )
 
     logs = read_actions_log()
     if logs:
         with st.container(border=True):
-            st.markdown("**Actions**")
-            for entry in reversed(logs[-5:]):
+            st.markdown("<div style='font-weight:700;color:#0D1634;font-size:0.85rem;margin-bottom:0.25rem;'>ACTIONS BANQUE</div>", unsafe_allow_html=True)
+            for entry in reversed(logs[-4:]):
                 ok = entry["result"].get("ok", entry["result"].get("found", True))
-                st.markdown(f"{'🟢' if ok else '🔴'} `{entry['tool']}` — `{json.dumps(entry['result'], ensure_ascii=False)}`")
+                res_txt = json.dumps(entry["result"], ensure_ascii=False)
+                st.markdown(
+                    f'<div class="act-row">{"🟢" if ok else "🔴"} <b>{entry["tool"]}</b> &nbsp;·&nbsp; <code>{res_txt}</code></div>',
+                    unsafe_allow_html=True,
+                )
