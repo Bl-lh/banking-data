@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Application Streamlit — Agent Bancaire Darija (Niveaux 1, 2, 3 + Voice + Scan CIN/Carte).
+"""Application Streamlit — Agent Bancaire Darija (Niveaux 1, 2, 3 + Voice + Scan Photo/PDF).
 
 Lancement :
-  pip install -q streamlit google-genai
-  export GEMINI_API_KEY="ta_cle"
-  streamlit run app.py --server.port 8501 --server.address 0.0.0.0
+  python -m streamlit run app.py
 """
 from __future__ import annotations
 
@@ -33,6 +31,14 @@ from postprocess import postprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLOCK_TYPES = {"lost_card", "stolen_card", "unrecognized_transaction"}
 
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+]
+
 SCAN_PROMPT = """
 You are a secure banking document reader for a Moroccan bank.
 Read the image or PDF document (Moroccan CIN/CNIE, bank card, ATM receipt, bank statement, or transfer receipt)
@@ -51,15 +57,23 @@ FIELD_LABELS = {
     "full_name": "Nom complet",
     "cin": "CIN",
     "phone": "Téléphone",
-    "incident_type": "Type d'incident",
-    "incident_date": "Date incident",
+    "incident_type": "Incident",
+    "incident_date": "Date",
     "amount_mad": "Montant (MAD)",
-    "card_last4": "4 derniers chiffres carte",
+    "card_last4": "Carte (4 chiffres)",
     "city": "Ville",
 }
 
+INCIDENT_LABELS = {
+    "lost_card": "Carte perdue",
+    "stolen_card": "Carte volée",
+    "card_swallowed_atm": "Carte avalée (GAB)",
+    "unrecognized_transaction": "Transaction non reconnue",
+    "failed_transfer": "Virement échoué",
+}
 
-# ------------------------------------------------------------------ cache & helpers
+
+# ------------------------------------------------------------------ cache & API
 @st.cache_resource
 def get_prompt_assets(shots: int = 6):
     base = load_base_system()
@@ -69,15 +83,6 @@ def get_prompt_assets(shots: int = 6):
 
 def get_client(api_key: str) -> genai.Client:
     return genai.Client(api_key=api_key)
-
-
-FALLBACK_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-3.5-flash",
-]
 
 
 def call_with_fallback(client: genai.Client, preferred_models: list[str], contents, config):
@@ -92,7 +97,9 @@ def call_with_fallback(client: genai.Client, preferred_models: list[str], conten
             if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e) or "404" in str(e):
                 continue
             raise
-    raise RuntimeError(f"Tous les modèles ont atteint leur quota (429). Utilise une clé de secours dans la barre latérale. Détail: {last_err}")
+    raise RuntimeError(
+        f"Quota atteint (429) sur tous les modèles. Colle une clé de secours dans la barre latérale. ({last_err})"
+    )
 
 
 def transcribe_audio(client: genai.Client, audio_bytes: bytes, mime_type: str) -> str:
@@ -109,11 +116,11 @@ def transcribe_audio(client: genai.Client, audio_bytes: bytes, mime_type: str) -
     return text.strip()
 
 
-def scan_document(client: genai.Client, img_bytes: bytes, mime_type: str, today: str) -> dict:
+def scan_document(client: genai.Client, doc_bytes: bytes, mime_type: str, today: str) -> dict:
     text, _ = call_with_fallback(
         client,
         FALLBACK_MODELS,
-        [types.Part.from_bytes(data=img_bytes, mime_type=mime_type), SCAN_PROMPT],
+        [types.Part.from_bytes(data=doc_bytes, mime_type=mime_type), SCAN_PROMPT],
         types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
     )
     parsed = parse_json(text) or {}
@@ -124,8 +131,7 @@ def scan_document(client: genai.Client, img_bytes: bytes, mime_type: str, today:
         if v is None or (isinstance(v, str) and v.strip().lower() in ("", "null", "none")):
             continue
         cleaned[k] = str(v).strip() if k == "full_name" else normalize_field(k, v)
-    errs = validate_fields(cleaned, today)
-    for bad in errs:
+    for bad in validate_fields(cleaned, today):
         cleaned.pop(bad, None)
     return cleaned
 
@@ -138,14 +144,14 @@ def identity_matches(cust: dict, fields: dict) -> tuple[bool, str | None]:
         normalize_field("phone", fields["phone"]) == normalize_field("phone", cust["phone"])
     )
     if not (name_ok or phone_ok):
-        return False, "le nom ou le téléphone ne correspond pas au CIN"
+        return False, "nom/téléphone différent du dossier"
     if fields["card_last4"]:
-        card_ok = any(c["last4"] == fields["card_last4"] for c in cust["cards"])
-        if not card_ok:
-            return False, f"la carte ****{fields['card_last4']} n'appartient pas à ce client"
+        if not any(c["last4"] == fields["card_last4"] for c in cust["cards"]):
+            return False, f"carte ****{fields['card_last4']} absente du dossier"
     return True, None
 
 
+# ------------------------------------------------------------------ state & rules
 def init_state():
     defaults = {
         "messages": [],
@@ -158,8 +164,7 @@ def init_state():
         "escalated": False,
         "escalation_id": None,
         "cust": None,
-        "last_audio_hash": None,
-        "last_scan_hash": None,
+        "active_model": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -167,16 +172,14 @@ def init_state():
 
 
 def reset_conversation():
-    for k in ("messages", "user_turns", "state", "verified", "verify_attempts", "blocked",
-              "ticket_id", "escalated", "escalation_id", "cust", "last_audio_hash", "last_scan_hash"):
-        if k in st.session_state:
-            del st.session_state[k]
+    for k in ("messages", "user_turns", "state", "verified", "verify_attempts",
+              "blocked", "ticket_id", "escalated", "escalation_id", "cust", "active_model"):
+        st.session_state.pop(k, None)
     reset_bank()
     init_state()
 
 
 def apply_bank_rules(res: dict, today: str, use_tools: bool) -> list[str]:
-    """Applique les regles bancaires deterministes (Niveau 3) et retourne des notes pour la reponse."""
     notes = []
     if not use_tools or res["status"] == "out_of_scope" or st.session_state.escalated:
         return notes
@@ -184,7 +187,6 @@ def apply_bank_rules(res: dict, today: str, use_tools: bool) -> list[str]:
     fields = res["fields"]
     cin = fields["cin"]
 
-    # 1) Vérification identité
     if cin and not st.session_state.verified:
         if fields["full_name"] or fields["phone"] or st.session_state.cust is None:
             cust = find_customer(cin)
@@ -194,9 +196,9 @@ def apply_bank_rules(res: dict, today: str, use_tools: bool) -> list[str]:
                     esc = escalate_to_human("CIN not found after retry", cin)
                     st.session_state.escalated = True
                     st.session_state.escalation_id = esc["escalation_id"]
-                    notes.append(f"⚠️ CIN introuvable après vérification — dossier transféré à un conseiller ({esc['escalation_id']}).")
+                    notes.append(f"⚠️ CIN introuvable — transfert à un conseiller (**{esc['escalation_id']}**).")
                 else:
-                    notes.append("⚠️ Ce numéro de CIN est introuvable dans nos dossiers. Pouvez-vous le vérifier ?")
+                    notes.append("⚠️ CIN introuvable. Pouvez-vous vérifier votre numéro de CIN ?")
             elif fields["full_name"] or fields["phone"]:
                 ok, reason = identity_matches(cust, fields)
                 if ok:
@@ -208,29 +210,27 @@ def apply_bank_rules(res: dict, today: str, use_tools: bool) -> list[str]:
                         esc = escalate_to_human(f"identity mismatch: {reason}", cin)
                         st.session_state.escalated = True
                         st.session_state.escalation_id = esc["escalation_id"]
-                        notes.append(f"⚠️ Vérification impossible ({reason}) — un conseiller va vous rappeler ({esc['escalation_id']}).")
+                        notes.append(f"⚠️ Vérification impossible ({reason}) — un conseiller vous rappellera (**{esc['escalation_id']}**).")
                     else:
-                        notes.append(f"⚠️ Vérification échouée ({reason}). Pouvez-vous vérifier vos informations ?")
+                        notes.append(f"⚠️ Vérification échouée ({reason}). Merci de revérifier vos informations.")
 
-    # 2) Blocage immédiat dès identité + carte vérifiées (même si d'autres champs manquent)
     if (st.session_state.verified and not st.session_state.blocked
             and fields["incident_type"] in BLOCK_TYPES and fields["card_last4"]):
         blk = block_card(cin, fields["card_last4"])
         if blk.get("ok"):
             st.session_state.blocked = True
-            notes.append(f"🔒 Votre carte ****{fields['card_last4']} a été bloquée immédiatement.")
+            notes.append(f"🔒 Carte `**** {fields['card_last4']}` bloquée immédiatement.")
 
-    # 3) Création ticket une fois complet et vérifié (+ escalade si > 10 000 DH)
     if st.session_state.verified and res["status"] == "complete" and not st.session_state.ticket_id:
         tkt = create_ticket(fields, today=today)
         if tkt.get("ok"):
             st.session_state.ticket_id = tkt["ticket_id"]
-            notes.append(f"✅ Ticket créé : **{tkt['ticket_id']}**.")
+            notes.append(f"✅ Déclaration enregistrée — Ticket **{tkt['ticket_id']}**.")
             if fields["amount_mad"] and fields["amount_mad"] > ESCALATION_THRESHOLD_MAD:
                 esc = escalate_to_human(f"amount {fields['amount_mad']} > {ESCALATION_THRESHOLD_MAD}", cin)
                 st.session_state.escalated = True
                 st.session_state.escalation_id = esc["escalation_id"]
-                notes.append(f"📞 Montant > 10 000 DH : un conseiller humain vous rappellera ({esc['escalation_id']}).")
+                notes.append(f"📞 Montant > 10 000 DH — un conseiller vous rappellera (**{esc['escalation_id']}**).")
 
     return notes
 
@@ -246,7 +246,7 @@ def process_turn(client: genai.Client, model: str, today: str, use_tools: bool, 
     prompt = f"<customer_message>\n{raw_text}\n</customer_message>"
 
     models_order = [model] + [m for m in FALLBACK_MODELS if m != model]
-    raw_reply, _ = call_with_fallback(
+    raw_reply, used_model = call_with_fallback(
         client,
         models_order,
         prompt,
@@ -256,6 +256,7 @@ def process_turn(client: genai.Client, model: str, today: str, use_tools: bool, 
             response_mime_type="application/json",
         ),
     )
+    st.session_state.active_model = used_model
     res = postprocess(parse_json(raw_reply), today, raw_text)
     st.session_state.state = res
 
@@ -276,148 +277,224 @@ def read_actions_log() -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-# ------------------------------------------------------------------ UI Streamlit
-st.set_page_config(page_title="Agent Bancaire Darija — Hackathon Artefact", page_icon="🏦", layout="wide")
+# ------------------------------------------------------------------ UI
+st.set_page_config(page_title="Agent Bancaire Darija", page_icon="🏦", layout="wide", initial_sidebar_state="collapsed")
 init_state()
 
-st.title("🏦 Agent Bancaire Darija — Texte, Voix & Scan")
-st.caption("Extraction structurée (Darija arabe / Arabizi / Français) • Vérification & Actions sécurisées")
+st.markdown(
+    """
+    <style>
+      .block-container { padding-top: 1.4rem; padding-bottom: 1rem; max-width: 1280px; }
+      .header-bar { display:flex; align-items:center; justify-content:space-between;
+                    padding: 0.85rem 1.2rem; border-radius: 12px;
+                    background: linear-gradient(90deg, #0F2A4A 0%, #0F4C81 100%);
+                    color: #FFFFFF; margin-bottom: 1rem; }
+      .header-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
+      .header-sub { font-size: 0.85rem; opacity: 0.88; margin: 0.15rem 0 0 0; }
+      .pill { display:inline-block; padding: 0.2rem 0.65rem; border-radius: 999px;
+              font-size: 0.78rem; font-weight: 600; }
+      .pill-ok { background:#DCFCE7; color:#166534; }
+      .pill-warn { background:#FEF3C7; color:#92400E; }
+      .pill-err { background:#FEE2E2; color:#991B1B; }
+      .pill-info { background:#E0F2FE; color:#075985; }
+      div[data-testid="stMetricValue"] { font-size: 1.05rem; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
+# ---- Sidebar (propre et minimaliste) ----
 with st.sidebar:
-    st.header("⚙️ Configuration")
+    st.markdown("### ⚙️ Paramètres")
     _env_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if _env_key in ("TA_CLE_ICI", "COLLE_TA_CLE_ICI", "TA_CLE"):
         _env_key = ""
     api_key = st.text_input(
-        "Clé API Gemini (ou GEMINI_API_KEY)",
+        "Clé API Gemini",
         value=_env_key,
         type="password",
-        help="Colle ta vraie clé (ex: AQ.... ou AIza....). Permet de changer de clé en 2 secondes pendant la démo.",
+        placeholder="AQ.... ou AIza....",
     ).strip()
-    model = st.selectbox("Modèle extraction", ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"], index=0)
-    today = st.date_input("Date de référence (today)", value=dt.date.today()).isoformat()
-    use_tools = st.toggle("Activer outils banque (Niveau 3)", value=True)
+
+    model = st.selectbox("Modèle prioritaire", FALLBACK_MODELS, index=0)
+    today = st.date_input("Date de référence", value=dt.date.today()).isoformat()
+    use_tools = st.toggle("Actions banque (Niveau 3)", value=True)
 
     st.divider()
-    col_r1, col_r2 = st.columns(2)
-    with col_r1:
-        if st.button("🔄 Nouveau chat", use_container_width=True):
-            reset_conversation()
-            st.rerun()
-    with col_r2:
-        if st.button("🧹 Vider logs", use_container_width=True, help="Efface actions_log.jsonl avant la démo jury"):
-            if os.path.exists(LOG_PATH):
-                os.remove(LOG_PATH)
-            st.toast("actions_log.jsonl vidé !")
-            st.rerun()
+    c1, c2 = st.columns(2)
+    if c1.button("🔄 Nouveau", use_container_width=True):
+        reset_conversation()
+        st.rerun()
+    if c2.button("🧹 Vider logs", use_container_width=True):
+        if os.path.exists(LOG_PATH):
+            os.remove(LOG_PATH)
+        st.toast("actions_log.jsonl vidé")
+        st.rerun()
 
     st.divider()
-    st.markdown("**🧪 Client test (`bank_customers.json`)**")
-    st.code("CIN: L22700\nNom: Hicham Skalli\nTél: 0668772018\nCarte: 3686", language=None)
+    st.caption("Client test (`bank_customers.json`)")
+    st.code("CIN: L22700\nHicham Skalli\n0668772018 • ****3686", language=None)
+
+# ---- En-tête compact ----
+model_badge = st.session_state.active_model or model
+st.markdown(
+    f"""
+    <div class="header-bar">
+      <div>
+        <div class="header-title">🏦 Agent Bancaire Darija</div>
+        <div class="header-sub">Déclaration d'incidents • Darija / Arabizi / Français • Texte, Voix & Scan sécurisé</div>
+      </div>
+      <div style="text-align:right; font-size:0.8rem; opacity:0.9;">
+        Modèle : <b>{model_badge}</b><br/>Date : {today}
+      </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 if not api_key:
-    st.warning("Renseigne ta `GEMINI_API_KEY` dans la barre latérale (ou via `export GEMINI_API_KEY=...`) pour démarrer.")
+    st.info("Ouvre la barre latérale (icone `>` en haut à gauche) et colle ta **Clé API Gemini** pour démarrer.")
     st.stop()
 
 client = get_client(api_key)
 
-left, right = st.columns([3, 2], gap="large")
+left, right = st.columns([1.25, 1], gap="large")
 
-# ---- COLONNE GAUCHE : Chat + Voix + Scan ----
+# ========================================================== COLONNE GAUCHE : CHAT
 with left:
-    st.subheader("💬 Conversation client")
+    chat_box = st.container(height=430, border=True)
+    with chat_box:
+        if not st.session_state.messages:
+            st.markdown(
+                "#### 👋 Bonjour / السلام عليكم\n"
+                "Décris ton incident bancaire par **texte**, **message vocal** ou **scan de document** "
+                "(CIN, carte, reçu GAB ou PDF).\n\n"
+                "*Exemple :* `salam tsr9at liya la carte lbare7 f casa, cin L22700, smiti Hicham Skalli`"
+            )
+        for m in st.session_state.messages:
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
 
-    # Zone Voix + Scan en haut (compacte)
-    c_voice, c_scan = st.columns(2)
-    with c_voice:
-        with st.expander("🎙️ Message vocal (Darija / FR)", expanded=False):
-            audio_data = None
-            audio_mime = "audio/wav"
+    # Barre d'outils compacte : Voix + Scan + Reset
+    b_voice, b_scan, b_reset = st.columns([1, 1, 0.6])
+
+    with b_voice:
+        with st.popover("🎙️ Message vocal", use_container_width=True):
+            audio_data, audio_mime = None, "audio/wav"
             if hasattr(st, "audio_input"):
                 rec = st.audio_input("Enregistrer au micro")
                 if rec is not None:
-                    audio_data = rec.getvalue()
-                    audio_mime = rec.type or "audio/wav"
-            up_audio = st.file_uploader("Ou importer un audio", type=["wav", "mp3", "ogg", "m4a"], key="up_audio")
+                    audio_data, audio_mime = rec.getvalue(), (rec.type or "audio/wav")
+            up_audio = st.file_uploader("Ou importer un fichier audio", type=["wav", "mp3", "ogg", "m4a"], key="up_audio")
             if up_audio is not None:
-                audio_data = up_audio.getvalue()
-                audio_mime = up_audio.type or "audio/wav"
-
-            if audio_data is not None and st.button("📝 Transcrire et envoyer", use_container_width=True):
-                with st.spinner("Transcription Darija en cours (`gemini-3.5-transcribe`)..."):
+                audio_data, audio_mime = up_audio.getvalue(), (up_audio.type or "audio/wav")
+            if audio_data is not None and st.button("Envoyer la transcription", type="primary", use_container_width=True):
+                with st.spinner("Transcription Darija..."):
                     try:
                         transcript = transcribe_audio(client, audio_data, audio_mime)
                         process_turn(client, model, today, use_tools, transcript, source_tag="🎙️")
                         st.rerun()
                     except Exception as e:
-                        st.error(f"Erreur audio : {e}")
+                        st.error(str(e))
 
-    with c_scan:
-        with st.expander("📷 Scanner document (CIN / Carte / Reçu / PDF)", expanded=False):
-            up_doc = st.file_uploader("Photo ou PDF (CIN, carte, reçu GAB, relevé)", type=["jpg", "jpeg", "png", "pdf"], key="up_doc")
+    with b_scan:
+        with st.popover("📎 Scanner (Photo / PDF)", use_container_width=True):
+            up_doc = st.file_uploader("CIN, carte, reçu GAB ou PDF", type=["jpg", "jpeg", "png", "pdf"], key="up_doc")
             if up_doc is not None:
                 is_pdf = up_doc.name.lower().endswith(".pdf") or up_doc.type == "application/pdf"
                 if is_pdf:
-                    st.info(f"📄 PDF chargé : **{up_doc.name}**")
+                    st.caption(f"📄 PDF : **{up_doc.name}**")
                 else:
                     st.image(up_doc, width=220)
-                if st.button("🔍 Extraire les infos (sécurisé)", use_container_width=True):
-                    with st.spinner("Lecture sécurisée du document (`gemini-3.5-flash`)..."):
+                if st.button("Extraire les infos", type="primary", use_container_width=True):
+                    with st.spinner("Lecture sécurisée du document..."):
                         try:
                             mime = "application/pdf" if is_pdf else (up_doc.type or "image/jpeg")
                             scanned = scan_document(client, up_doc.getvalue(), mime, today)
                             if scanned:
-                                summary_parts = [f"{FIELD_LABELS.get(k, k)}: {v}" for k, v in scanned.items()]
-                                scan_msg = "Document scanné — " + ", ".join(summary_parts)
-                                process_turn(client, model, today, use_tools, scan_msg, source_tag="📄" if is_pdf else "📷")
+                                parts = [f"{FIELD_LABELS.get(k, k)}: {v}" for k, v in scanned.items()]
+                                process_turn(client, model, today, use_tools, "Document scanné — " + ", ".join(parts),
+                                             source_tag="📄" if is_pdf else "📷")
                                 st.rerun()
                             else:
-                                st.warning("Aucun champ bancaire lisible détecté sur ce document.")
+                                st.warning("Aucun champ bancaire lisible détecté.")
                         except Exception as e:
-                            st.error(f"Erreur scan : {e}")
+                            st.error(str(e))
 
-    # Historique des messages
-    for m in st.session_state.messages:
-        with st.chat_message(m["role"]):
-            st.markdown(m["content"])
+    with b_reset:
+        if st.button("🔄 Reset", use_container_width=True):
+            reset_conversation()
+            st.rerun()
 
-    # Saisie texte
-    if user_msg := st.chat_input("Écris en Darija (arabe/arabizi) ou en français..."):
+    if user_msg := st.chat_input("Écris en Darija (arabe / arabizi) ou en français..."):
         with st.spinner("Analyse en cours..."):
             try:
                 process_turn(client, model, today, use_tools, user_msg)
                 st.rerun()
             except Exception as e:
-                st.error(f"Erreur API : {e}")
+                st.error(str(e))
 
-# ---- COLONNE DROITE : État structuré + Journal actions_log.jsonl ----
+# ========================================================== COLONNE DROITE : DOSSIER
 with right:
-    st.subheader("📋 État de la déclaration")
     st_obj = st.session_state.state
+    fields = st_obj["fields"]
+    missing = st_obj["missing"]
     status = st_obj["status"]
 
-    b1, b2, b3 = st.columns(3)
-    b1.metric("Statut", status)
-    b2.metric("Identité", "✅ Vérifiée" if st.session_state.verified else "⏳ En attente")
-    b3.metric("Carte", "🔒 Bloquée" if st.session_state.blocked else "—")
+    with st.container(border=True):
+        # Statut + Progression
+        if status == "complete":
+            pill = '<span class="pill pill-ok">✅ Complet</span>'
+        elif status == "out_of_scope":
+            pill = '<span class="pill pill-err">⛔ Hors sujet</span>'
+        else:
+            pill = f'<span class="pill pill-warn">⏳ {len(missing)} manquant(s)</span>'
 
-    if st.session_state.ticket_id:
-        st.success(f"Ticket ouvert : **{st.session_state.ticket_id}**")
-    if st.session_state.escalated:
-        st.warning(f"Escaladé à un conseiller humain : **{st.session_state.escalation_id}**")
+        id_pill = '<span class="pill pill-ok">Identité vérifiée</span>' if st.session_state.verified else '<span class="pill pill-info">Identité en attente</span>'
+        blk_pill = ' <span class="pill pill-err">🔒 Carte bloquée</span>' if st.session_state.blocked else ""
 
-    md_lines = ["| Champ | Valeur | État |", "|---|---|---|"]
-    for f in FIELDS:
-        val = st_obj["fields"].get(f)
-        state_icon = "✅" if val is not None else ("❗ Manquant" if f in st_obj["missing"] else "—")
-        val_str = "—" if val is None else str(val).replace("|", "\\|")
-        md_lines.append(f"| **{FIELD_LABELS[f]}** | `{val_str}` | {state_icon} |")
-    st.markdown("\n".join(md_lines))
+        st.markdown(f"{pill} &nbsp; {id_pill}{blk_pill}", unsafe_allow_html=True)
 
-    st.subheader("🧾 Journal `actions_log.jsonl` (Jury)")
-    logs = read_actions_log()
-    if logs:
-        for entry in reversed(logs[-10:]):
-            st.code(f"[{entry['time']}] {entry['tool']}({json.dumps(entry['args'], ensure_ascii=False)})\n  -> {json.dumps(entry['result'], ensure_ascii=False)}", language="json")
-    else:
-        st.info("Aucune action bancaire enregistrée pour le moment.")
+        if status != "out_of_scope":
+            req_total = max(1, len([f for f in FIELDS if fields.get(f) is not None or f in missing]))
+            filled_req = len([f for f in FIELDS if fields.get(f) is not None and f not in missing])
+            st.progress(min(1.0, filled_req / req_total))
+
+        if st.session_state.ticket_id:
+            st.success(f"Ticket ouvert : **{st.session_state.ticket_id}**")
+        if st.session_state.escalated:
+            st.warning(f"Conseiller humain notifié : **{st.session_state.escalation_id}**")
+
+        # Tableau précis des 8 champs (sans pandas)
+        md_lines = ["| Champ | Valeur | État |", "|---|---|---|"]
+        for f in FIELDS:
+            val = fields.get(f)
+            if f == "incident_type" and val in INCIDENT_LABELS:
+                display = f"{INCIDENT_LABELS[val]} (`{val}`)"
+            elif f == "amount_mad" and val is not None:
+                display = f"**{val:g} DH**"
+            elif f == "card_last4" and val is not None:
+                display = f"`**** {val}`"
+            elif val is not None:
+                display = f"`{str(val).replace('|', '/')}`"
+            else:
+                display = "—"
+            icon = "✅" if val is not None else ("❗" if f in missing else "·")
+            md_lines.append(f"| **{FIELD_LABELS[f]}** | {display} | {icon} |")
+        st.markdown("\n".join(md_lines))
+
+    # Onglets Journal / JSON
+    tab_log, tab_json = st.tabs(["🧾 Actions banque", "🔍 JSON extrait"])
+    with tab_log:
+        logs = read_actions_log()
+        if logs:
+            for entry in reversed(logs[-6:]):
+                ok = entry["result"].get("ok", entry["result"].get("found", True))
+                badge = "🟢" if ok else "🔴"
+                st.markdown(f"{badge} **`{entry['tool']}`** · `{entry['time']}`")
+                st.caption(f"Entrée : `{json.dumps(entry['args'], ensure_ascii=False)}` → Résultat : `{json.dumps(entry['result'], ensure_ascii=False)}`")
+        else:
+            st.caption("Aucune action enregistrée dans `actions_log.jsonl`.")
+
+    with tab_json:
+        st.json({"status": status, "fields": fields, "missing": missing})
