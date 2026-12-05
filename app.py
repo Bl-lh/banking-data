@@ -292,34 +292,44 @@ st.markdown(
       .artefact-dot { color: #FF0066; }
       .artefact-sep { color: #569FF7; margin: 0 0.75rem; font-weight: 300; }
       .artefact-title { font-size: 1.02rem; font-weight: 500; color: #F1F5F9; }
-      .artefact-status {
-        display: inline-flex; align-items: center; gap: 0.45rem;
-        font-size: 0.76rem; font-weight: 600; color: #E2E8F0;
-        background: rgba(255, 255, 255, 0.09); padding: 0.3rem 0.75rem;
-        border-radius: 999px; border: 1px solid rgba(86, 159, 247, 0.35);
-      }
-      .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22C55E; display: inline-block; }
 
       /* Carte chat blanche elevee */
       div[data-testid="stVerticalBlockBorderWrapper"] {
         background: #FFFFFF !important;
         border: 1px solid #E2E8F0 !important;
         border-radius: 16px !important;
-        box-shadow: 0 4px 18px rgba(13, 22, 52, 0.05) !important;
+        box-shadow: 0 6px 22px rgba(13, 22, 52, 0.06) !important;
       }
 
       /* Etat d'accueil professionnel */
-      .hero-box { text-align: center; padding: 2.2rem 1.5rem 1.2rem 1.5rem; }
+      .hero-box { text-align: center; padding: 2.3rem 1.5rem 1.2rem 1.5rem; }
       .hero-badge {
         display: inline-block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
-        color: #FF0066; background: #FFF0F6; padding: 0.25rem 0.75rem;
-        border-radius: 999px; margin-bottom: 0.75rem; text-transform: uppercase;
+        color: #FF0066; background: #FFF0F6; padding: 0.28rem 0.85rem;
+        border-radius: 999px; margin-bottom: 0.85rem; text-transform: uppercase;
       }
-      .hero-title { font-size: 1.55rem; font-weight: 800; color: #0D1634; margin: 0 0 0.45rem 0; }
-      .hero-sub { font-size: 0.96rem; color: #475569; max-width: 540px; margin: 0 auto 1.4rem auto; line-height: 1.5; }
+      .hero-title { font-size: 1.6rem; font-weight: 800; color: #0D1634; margin: 0 0 0.5rem 0; }
+      .hero-sub { font-size: 0.96rem; color: #475569; max-width: 560px; margin: 0 auto 1.6rem auto; line-height: 1.55; }
+
+      /* 3 cartes informatives non cliquables */
+      .info-grid {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.9rem;
+        max-width: 720px; margin: 0 auto;
+      }
+      .info-card {
+        background: #F8FAFD; border: 1px solid #E5EBF5; border-top: 3px solid #0D1634;
+        border-radius: 12px; padding: 0.95rem 0.85rem; text-align: center;
+        user-select: none;
+      }
+      .info-card.accent-pink { border-top-color: #FF0066; }
+      .info-card.accent-blue { border-top-color: #569FF7; }
+      .info-icon { font-size: 1.35rem; margin-bottom: 0.35rem; }
+      .info-label { font-size: 0.88rem; font-weight: 700; color: #0D1634; }
+      .info-desc { font-size: 0.76rem; color: #64748B; margin-top: 0.2rem; }
+
       .trust-strip {
-        display: flex; justify-content: center; gap: 1.2rem; flex-wrap: wrap;
-        margin-top: 1.6rem; padding-top: 1rem; border-top: 1px solid #F1F5F9;
+        display: flex; justify-content: center; gap: 1.4rem; flex-wrap: wrap;
+        margin-top: 1.8rem; padding-top: 1rem; border-top: 1px solid #F1F5F9;
         font-size: 0.8rem; color: #64748B; font-weight: 500;
       }
 
@@ -359,7 +369,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# En-tête Artefact
+# En-tête Artefact épuré
 st.markdown(
     """
     <div class="artefact-bar">
@@ -368,7 +378,6 @@ st.markdown(
         <span class="artefact-sep">|</span>
         <span class="artefact-title">Assistant Bancaire</span>
       </div>
-      <span class="artefact-status"><span class="status-dot"></span> En ligne · 24/7</span>
     </div>
     """,
     unsafe_allow_html=True,
@@ -394,7 +403,7 @@ if pills_html:
     st.markdown(f'<div class="client-banner">{"".join(pills_html)}</div>', unsafe_allow_html=True)
 
 # Zone de chat principale
-chat_box = st.container(height=470, border=True)
+chat_box = st.container(height=460, border=True)
 with chat_box:
     if not st.session_state.messages:
         st.markdown(
@@ -406,28 +415,29 @@ with chat_box:
                 Déclarez un problème de carte ou de virement en <b>Darija</b>, <b>Arabizi</b> ou <b>Français</b> —
                 par message, par voix ou en scannant un document.
               </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        q1, q2, q3 = st.columns(3, gap="small")
-        if q1.button("💳 Carte perdue ou volée", use_container_width=True):
-            process_turn(client, today, "Salam, ma carte bancaire a été perdue ou volée.")
-            st.rerun()
-        if q2.button("🏧 Carte avalée (GAB)", use_container_width=True):
-            process_turn(client, today, "Salam, le guichet automatique (GAB) a avalé ma carte.")
-            st.rerun()
-        if q3.button("💸 Virement / Transaction", use_container_width=True):
-            process_turn(client, today, "Salam, j'ai un problème avec un virement ou une transaction.")
-            st.rerun()
-
-        st.markdown(
-            """
-            <div class="trust-strip">
-              <span>🔒 Données protégées</span>
-              <span>🇲🇦 Darija · Arabizi · Français</span>
-              <span>⚡ Opposition immédiate</span>
-              <span>🎙️ Voix & Scan PDF/CIN</span>
+              <div class="info-grid">
+                <div class="info-card accent-pink">
+                  <div class="info-icon">💳</div>
+                  <div class="info-label">Carte perdue ou volée</div>
+                  <div class="info-desc">Opposition immédiate</div>
+                </div>
+                <div class="info-card accent-blue">
+                  <div class="info-icon">🏧</div>
+                  <div class="info-label">Carte avalée (GAB)</div>
+                  <div class="info-desc">Déclaration &amp; suivi</div>
+                </div>
+                <div class="info-card">
+                  <div class="info-icon">💸</div>
+                  <div class="info-label">Virement / Transaction</div>
+                  <div class="info-desc">Réclamation sécurisée</div>
+                </div>
+              </div>
+              <div class="trust-strip">
+                <span>🔒 Données protégées</span>
+                <span>🇲🇦 Darija · Arabizi · Français</span>
+                <span>⚡ Prise en charge immédiate</span>
+                <span>🎙️ Voix &amp; Scan PDF / CIN</span>
+              </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -437,8 +447,8 @@ with chat_box:
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
 
-# Barre d'actions épurée : Voix + Document/PDF + Nouvelle conversation
-b_voice, b_scan, b_reset = st.columns([1, 1, 0.32], gap="small")
+# Barre d'actions symétrique 50/50 : Voix + Document/PDF
+b_voice, b_scan = st.columns(2, gap="small")
 
 with b_voice:
     with st.popover("🎙️ Message vocal", use_container_width=True):
@@ -482,11 +492,6 @@ with b_scan:
                             st.warning("Aucune information lisible détectée.")
                     except Exception as e:
                         st.error(str(e))
-
-with b_reset:
-    if st.button("🔄", use_container_width=True, help="Nouvelle conversation"):
-        reset_conversation()
-        st.rerun()
 
 # Champ de saisie client
 if user_msg := st.chat_input("Écrivez votre message en Darija, Arabizi ou Français..."):
