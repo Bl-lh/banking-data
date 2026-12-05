@@ -71,32 +71,52 @@ def get_client(api_key: str) -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+]
+
+
+def call_with_fallback(client: genai.Client, preferred_models: list[str], contents, config):
+    last_err = None
+    for m in preferred_models:
+        try:
+            r = client.models.generate_content(model=m, contents=contents, config=config)
+            if r.text and r.text.strip():
+                return r.text, m
+        except Exception as e:
+            last_err = e
+            if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e) or "404" in str(e):
+                continue
+            raise
+    raise RuntimeError(f"Tous les modèles ont atteint leur quota (429). Utilise une clé de secours dans la barre latérale. Détail: {last_err}")
+
+
 def transcribe_audio(client: genai.Client, audio_bytes: bytes, mime_type: str) -> str:
     prompt = (
         "Transcris fidèlement ce message vocal d'un client d'une banque marocaine "
         "(Darija arabe, arabizi, français ou mix). Ne traduis pas, renvoie uniquement la transcription exacte."
     )
-    for model_name in ("gemini-3.5-transcribe", "gemini-3.5-flash-lite"):
-        try:
-            r = client.models.generate_content(
-                model=model_name,
-                contents=[types.Part.from_bytes(data=audio_bytes, mime_type=mime_type), prompt],
-                config=types.GenerateContentConfig(temperature=0),
-            )
-            if r.text and r.text.strip():
-                return r.text.strip()
-        except Exception:
-            continue
-    raise RuntimeError("Échec de la transcription audio (vérifie la clé API ou le quota).")
+    text, _ = call_with_fallback(
+        client,
+        ["gemini-3.5-transcribe"] + FALLBACK_MODELS,
+        [types.Part.from_bytes(data=audio_bytes, mime_type=mime_type), prompt],
+        types.GenerateContentConfig(temperature=0),
+    )
+    return text.strip()
 
 
 def scan_document(client: genai.Client, img_bytes: bytes, mime_type: str, today: str) -> dict:
-    r = client.models.generate_content(
-        model="gemini-3.5-flash",
-        contents=[types.Part.from_bytes(data=img_bytes, mime_type=mime_type), SCAN_PROMPT],
-        config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
+    text, _ = call_with_fallback(
+        client,
+        FALLBACK_MODELS,
+        [types.Part.from_bytes(data=img_bytes, mime_type=mime_type), SCAN_PROMPT],
+        types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
     )
-    parsed = parse_json(r.text) or {}
+    parsed = parse_json(text) or {}
     allowed_keys = ("full_name", "cin", "card_last4", "amount_mad", "incident_date", "city")
     cleaned = {}
     for k in allowed_keys:
@@ -225,16 +245,18 @@ def process_turn(client: genai.Client, model: str, today: str, use_tools: bool, 
     raw_text = "\n".join(st.session_state.user_turns)
     prompt = f"<customer_message>\n{raw_text}\n</customer_message>"
 
-    r = client.models.generate_content(
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
+    models_order = [model] + [m for m in FALLBACK_MODELS if m != model]
+    raw_reply, _ = call_with_fallback(
+        client,
+        models_order,
+        prompt,
+        types.GenerateContentConfig(
             system_instruction=sys_p,
             temperature=0,
             response_mime_type="application/json",
         ),
     )
-    res = postprocess(parse_json(r.text), today, raw_text)
+    res = postprocess(parse_json(raw_reply), today, raw_text)
     st.session_state.state = res
 
     notes = apply_bank_rules(res, today, use_tools)
