@@ -121,3 +121,48 @@ from bank_tools import find_customer, block_card, create_ticket, escalate_to_hum
 - Keep the declaration as a Python object between turns; the model only fills or corrects it.
 - Look at your errors by hard case before changing anything.
 - Test on `dev` often. Never train on `dev`.
+
+## LangGraph implementation
+
+`agent.py` contains the workflow and the deterministic validation, customer-check,
+blocking, ticket, and escalation steps. Extraction and customer-facing replies
+are injected as callbacks; `local_model.py` provides the local Ollama adapter.
+
+Install the workflow dependency with `pip install -r requirements.txt`. Provide
+an extractor that returns `{"is_incident": bool, "fields": {...}}` and a reply
+writer that follows the supplied response instruction. Then create an agent with
+`build_agent(extractor, reply_writer)` and call `run_turn(agent, thread_id,
+message, today=...)` for each message in the same conversation. LangGraph's
+in-memory checkpointer retains the declaration for that thread while the process
+is running. Required fields come from the incident type, and the reply writer
+receives only the next missing field to ask for; the returned `missing` list
+still contains every required field that remains incomplete.
+
+The terminal interface is available with `python interactive.py`. The customer
+starts with a free-form message; no incident menu or scripted complaint is
+required. The model classifies that message and guides the conversation. Use
+`/nouveau` to begin a separate conversation, `/aide` for guidance, and
+`/quitter` to exit.
+
+The `output` returned by `run_turn` follows the dataset contract: `status`,
+the eight `fields`, `missing`, and `reply`. `reply` is included as specified by
+the README even though it is not required by `schema.json` or by the evaluator.
+Focused workflow tests run with `python -m unittest discover -s tests`.
+
+For the local Ollama setup, `local_model.py` provides those callbacks and a
+ready-to-use `build_local_agent()` factory. It defaults to `qwen3:4b` at
+`http://localhost:11434`; override these with `OLLAMA_MODEL` and
+`OLLAMA_BASE_URL`. Before extraction, the model calls the
+`classify_incident` tool from `incident_tools.py`. It selects one of the five
+incident types or `out_of_scope` and must provide an exact evidence quote from
+the current message; the tool rejects unsupported labels or evidence not found
+in that message. Example:
+
+```python
+from local_model import build_local_agent
+from agent import run_turn
+
+agent = build_local_agent()
+result = run_turn(agent, "demo-session", "J'ai perdu ma carte hier")
+print(result["output"])
+```
