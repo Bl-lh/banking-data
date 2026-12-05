@@ -370,7 +370,7 @@ st.markdown(
 )
 
 # En-tête Artefact × Banque + bouton Nouvelle déclaration bien placé à droite
-h_left, h_right = st.columns([4.2, 1.3], vertical_alignment="center")
+h_left, h_right = st.columns([3.7, 1.8], vertical_alignment="center")
 with h_left:
     st.markdown(
         """
@@ -385,7 +385,7 @@ with h_left:
         unsafe_allow_html=True,
     )
 with h_right:
-    if st.button("＋ Nouveau dossier", use_container_width=True):
+    if st.button("＋ Nouvelle conversation", use_container_width=True):
         reset_conversation()
         st.rerun()
 
