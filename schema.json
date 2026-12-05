@@ -1,0 +1,105 @@
+{
+  "type": "object",
+  "required": [
+    "status",
+    "fields",
+    "missing"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "complete",
+        "needs_clarification",
+        "out_of_scope"
+      ]
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "full_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{1,2}[0-9]{5,6}$"
+        },
+        "phone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^0[67][0-9]{8}$"
+        },
+        "incident_type": {
+          "enum": [
+            "lost_card",
+            "stolen_card",
+            "card_swallowed_atm",
+            "unrecognized_transaction",
+            "failed_transfer",
+            null
+          ]
+        },
+        "incident_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "amount_mad": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "card_last4": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}$"
+        },
+        "city": {
+          "enum": [
+            "Casablanca",
+            "Rabat",
+            "Marrakech",
+            "Fès",
+            "Tanger",
+            "Agadir",
+            "Oujda",
+            "Meknès",
+            "Tétouan",
+            "Kénitra",
+            null
+          ]
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "full_name",
+          "cin",
+          "phone",
+          "incident_type",
+          "incident_date",
+          "amount_mad",
+          "card_last4",
+          "city"
+        ]
+      }
+    },
+    "reply": {
+      "type": "string"
+    }
+  }
+}
