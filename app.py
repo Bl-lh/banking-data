@@ -284,68 +284,54 @@ init_state()
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 1.4rem; padding-bottom: 1rem; max-width: 1280px; }
-      .header-bar { display:flex; align-items:center; justify-content:space-between;
-                    padding: 0.85rem 1.2rem; border-radius: 12px;
-                    background: linear-gradient(90deg, #0F2A4A 0%, #0F4C81 100%);
-                    color: #FFFFFF; margin-bottom: 1rem; }
-      .header-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
-      .header-sub { font-size: 0.85rem; opacity: 0.88; margin: 0.15rem 0 0 0; }
-      .pill { display:inline-block; padding: 0.2rem 0.65rem; border-radius: 999px;
-              font-size: 0.78rem; font-weight: 600; }
+      .block-container { padding-top: 1.2rem; padding-bottom: 1rem; max-width: 1200px; }
+      .artefact-bar { display:flex; align-items:center; justify-content:space-between;
+                      padding: 0.75rem 1.25rem; border-radius: 10px;
+                      background: #111318; color: #FFFFFF; margin-bottom: 1rem;
+                      border-left: 5px solid #FF3B4E; }
+      .artefact-brand { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.08em; }
+      .artefact-dot { color: #FF3B4E; }
+      .artefact-title { font-size: 0.95rem; font-weight: 500; color: #D1D5DB; margin-left: 0.75rem; }
+      .pill { display:inline-block; padding: 0.18rem 0.6rem; border-radius: 999px;
+              font-size: 0.76rem; font-weight: 600; margin-right: 0.35rem; }
       .pill-ok { background:#DCFCE7; color:#166534; }
       .pill-warn { background:#FEF3C7; color:#92400E; }
-      .pill-err { background:#FEE2E2; color:#991B1B; }
-      .pill-info { background:#E0F2FE; color:#075985; }
-      div[data-testid="stMetricValue"] { font-size: 1.05rem; }
+      .pill-err { background:#FFE4E6; color:#BE123C; }
+      .pill-dark { background:#F3F4F6; color:#111318; }
+      #MainMenu, footer { visibility: hidden; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# ---- Sidebar (propre et minimaliste) ----
+# ---- Sidebar minimaliste ----
 with st.sidebar:
     st.markdown("### ⚙️ Paramètres")
     _env_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if _env_key in ("TA_CLE_ICI", "COLLE_TA_CLE_ICI", "TA_CLE"):
         _env_key = ""
-    api_key = st.text_input(
-        "Clé API Gemini",
-        value=_env_key,
-        type="password",
-        placeholder="AQ.... ou AIza....",
-    ).strip()
-
-    model = st.selectbox("Modèle prioritaire", FALLBACK_MODELS, index=0)
-    today = st.date_input("Date de référence", value=dt.date.today()).isoformat()
-    use_tools = st.toggle("Actions banque (Niveau 3)", value=True)
-
+    api_key = st.text_input("Clé API Gemini", value=_env_key, type="password", placeholder="AQ.... / AIza....").strip()
+    model = st.selectbox("Modèle", FALLBACK_MODELS, index=0)
+    today = st.date_input("Date", value=dt.date.today()).isoformat()
+    use_tools = st.toggle("Outils banque (Niv. 3)", value=True)
     st.divider()
     c1, c2 = st.columns(2)
-    if c1.button("🔄 Nouveau", use_container_width=True):
+    if c1.button("🔄 Reset", use_container_width=True):
         reset_conversation()
         st.rerun()
-    if c2.button("🧹 Vider logs", use_container_width=True):
+    if c2.button("🧹 Logs", use_container_width=True):
         if os.path.exists(LOG_PATH):
             os.remove(LOG_PATH)
-        st.toast("actions_log.jsonl vidé")
+        st.toast("Logs vidés")
         st.rerun()
 
-    st.divider()
-    st.caption("Client test (`bank_customers.json`)")
-    st.code("CIN: L22700\nHicham Skalli\n0668772018 • ****3686", language=None)
-
-# ---- En-tête compact ----
-model_badge = st.session_state.active_model or model
+# ---- En-tête Artefact ----
 st.markdown(
-    f"""
-    <div class="header-bar">
+    """
+    <div class="artefact-bar">
       <div>
-        <div class="header-title">🏦 Agent Bancaire Darija</div>
-        <div class="header-sub">Déclaration d'incidents • Darija / Arabizi / Français • Texte, Voix & Scan sécurisé</div>
-      </div>
-      <div style="text-align:right; font-size:0.8rem; opacity:0.9;">
-        Modèle : <b>{model_badge}</b><br/>Date : {today}
+        <span class="artefact-brand">ARTEFACT<span class="artefact-dot">.</span></span>
+        <span class="artefact-title">Agent Bancaire Darija</span>
       </div>
     </div>
     """,
@@ -353,43 +339,35 @@ st.markdown(
 )
 
 if not api_key:
-    st.info("Ouvre la barre latérale (icone `>` en haut à gauche) et colle ta **Clé API Gemini** pour démarrer.")
+    st.info("Colle ta **Clé API Gemini** dans le menu à gauche (`>`).")
     st.stop()
 
 client = get_client(api_key)
 
-left, right = st.columns([1.25, 1], gap="large")
+left, right = st.columns([1.3, 1], gap="large")
 
 # ========================================================== COLONNE GAUCHE : CHAT
 with left:
-    chat_box = st.container(height=430, border=True)
+    chat_box = st.container(height=440, border=True)
     with chat_box:
-        if not st.session_state.messages:
-            st.markdown(
-                "#### 👋 Bonjour / السلام عليكم\n"
-                "Décris ton incident bancaire par **texte**, **message vocal** ou **scan de document** "
-                "(CIN, carte, reçu GAB ou PDF).\n\n"
-                "*Exemple :* `salam tsr9at liya la carte lbare7 f casa, cin L22700, smiti Hicham Skalli`"
-            )
         for m in st.session_state.messages:
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
 
-    # Barre d'outils compacte : Voix + Scan + Reset
-    b_voice, b_scan, b_reset = st.columns([1, 1, 0.6])
+    b_voice, b_scan, b_reset = st.columns([1, 1, 0.55])
 
     with b_voice:
-        with st.popover("🎙️ Message vocal", use_container_width=True):
+        with st.popover("🎙️ Voix", use_container_width=True):
             audio_data, audio_mime = None, "audio/wav"
             if hasattr(st, "audio_input"):
-                rec = st.audio_input("Enregistrer au micro")
+                rec = st.audio_input("Micro")
                 if rec is not None:
                     audio_data, audio_mime = rec.getvalue(), (rec.type or "audio/wav")
-            up_audio = st.file_uploader("Ou importer un fichier audio", type=["wav", "mp3", "ogg", "m4a"], key="up_audio")
+            up_audio = st.file_uploader("Audio", type=["wav", "mp3", "ogg", "m4a"], key="up_audio", label_visibility="collapsed")
             if up_audio is not None:
                 audio_data, audio_mime = up_audio.getvalue(), (up_audio.type or "audio/wav")
-            if audio_data is not None and st.button("Envoyer la transcription", type="primary", use_container_width=True):
-                with st.spinner("Transcription Darija..."):
+            if audio_data is not None and st.button("Envoyer", type="primary", use_container_width=True):
+                with st.spinner("Transcription..."):
                     try:
                         transcript = transcribe_audio(client, audio_data, audio_mime)
                         process_turn(client, model, today, use_tools, transcript, source_tag="🎙️")
@@ -398,16 +376,16 @@ with left:
                         st.error(str(e))
 
     with b_scan:
-        with st.popover("📎 Scanner (Photo / PDF)", use_container_width=True):
-            up_doc = st.file_uploader("CIN, carte, reçu GAB ou PDF", type=["jpg", "jpeg", "png", "pdf"], key="up_doc")
+        with st.popover("📎 Document / PDF", use_container_width=True):
+            up_doc = st.file_uploader("Document", type=["jpg", "jpeg", "png", "pdf"], key="up_doc", label_visibility="collapsed")
             if up_doc is not None:
                 is_pdf = up_doc.name.lower().endswith(".pdf") or up_doc.type == "application/pdf"
                 if is_pdf:
-                    st.caption(f"📄 PDF : **{up_doc.name}**")
+                    st.caption(f"📄 {up_doc.name}")
                 else:
-                    st.image(up_doc, width=220)
-                if st.button("Extraire les infos", type="primary", use_container_width=True):
-                    with st.spinner("Lecture sécurisée du document..."):
+                    st.image(up_doc, width=200)
+                if st.button("Scanner", type="primary", use_container_width=True):
+                    with st.spinner("Lecture..."):
                         try:
                             mime = "application/pdf" if is_pdf else (up_doc.type or "image/jpeg")
                             scanned = scan_document(client, up_doc.getvalue(), mime, today)
@@ -417,17 +395,17 @@ with left:
                                              source_tag="📄" if is_pdf else "📷")
                                 st.rerun()
                             else:
-                                st.warning("Aucun champ bancaire lisible détecté.")
+                                st.warning("Aucune information détectée.")
                         except Exception as e:
                             st.error(str(e))
 
     with b_reset:
-        if st.button("🔄 Reset", use_container_width=True):
+        if st.button("🔄", use_container_width=True, help="Nouvelle conversation"):
             reset_conversation()
             st.rerun()
 
-    if user_msg := st.chat_input("Écris en Darija (arabe / arabizi) ou en français..."):
-        with st.spinner("Analyse en cours..."):
+    if user_msg := st.chat_input("Écrire un message..."):
+        with st.spinner("..."):
             try:
                 process_turn(client, model, today, use_tools, user_msg)
                 st.rerun()
@@ -442,35 +420,27 @@ with right:
     status = st_obj["status"]
 
     with st.container(border=True):
-        # Statut + Progression
         if status == "complete":
-            pill = '<span class="pill pill-ok">✅ Complet</span>'
+            pill = '<span class="pill pill-ok">Complet</span>'
         elif status == "out_of_scope":
-            pill = '<span class="pill pill-err">⛔ Hors sujet</span>'
+            pill = '<span class="pill pill-err">Hors sujet</span>'
         else:
-            pill = f'<span class="pill pill-warn">⏳ {len(missing)} manquant(s)</span>'
+            pill = f'<span class="pill pill-warn">{len(missing)} manquant(s)</span>'
 
-        id_pill = '<span class="pill pill-ok">Identité vérifiée</span>' if st.session_state.verified else '<span class="pill pill-info">Identité en attente</span>'
-        blk_pill = ' <span class="pill pill-err">🔒 Carte bloquée</span>' if st.session_state.blocked else ""
-
-        st.markdown(f"{pill} &nbsp; {id_pill}{blk_pill}", unsafe_allow_html=True)
-
-        if status != "out_of_scope":
-            req_total = max(1, len([f for f in FIELDS if fields.get(f) is not None or f in missing]))
-            filled_req = len([f for f in FIELDS if fields.get(f) is not None and f not in missing])
-            st.progress(min(1.0, filled_req / req_total))
+        id_pill = '<span class="pill pill-ok">Vérifié</span>' if st.session_state.verified else '<span class="pill pill-dark">Non vérifié</span>'
+        blk_pill = '<span class="pill pill-err">🔒 Bloquée</span>' if st.session_state.blocked else ""
+        st.markdown(f"{pill}{id_pill}{blk_pill}", unsafe_allow_html=True)
 
         if st.session_state.ticket_id:
-            st.success(f"Ticket ouvert : **{st.session_state.ticket_id}**")
+            st.success(f"Ticket : **{st.session_state.ticket_id}**")
         if st.session_state.escalated:
-            st.warning(f"Conseiller humain notifié : **{st.session_state.escalation_id}**")
+            st.warning(f"Escalade : **{st.session_state.escalation_id}**")
 
-        # Tableau précis des 8 champs (sans pandas)
-        md_lines = ["| Champ | Valeur | État |", "|---|---|---|"]
+        md_lines = ["| Champ | Valeur |", "|---|---|"]
         for f in FIELDS:
             val = fields.get(f)
             if f == "incident_type" and val in INCIDENT_LABELS:
-                display = f"{INCIDENT_LABELS[val]} (`{val}`)"
+                display = INCIDENT_LABELS[val]
             elif f == "amount_mad" and val is not None:
                 display = f"**{val:g} DH**"
             elif f == "card_last4" and val is not None:
@@ -479,22 +449,14 @@ with right:
                 display = f"`{str(val).replace('|', '/')}`"
             else:
                 display = "—"
-            icon = "✅" if val is not None else ("❗" if f in missing else "·")
-            md_lines.append(f"| **{FIELD_LABELS[f]}** | {display} | {icon} |")
+            mark = "✅" if val is not None else ("❗" if f in missing else "")
+            md_lines.append(f"| {FIELD_LABELS[f]} | {display} {mark} |")
         st.markdown("\n".join(md_lines))
 
-    # Onglets Journal / JSON
-    tab_log, tab_json = st.tabs(["🧾 Actions banque", "🔍 JSON extrait"])
-    with tab_log:
-        logs = read_actions_log()
-        if logs:
-            for entry in reversed(logs[-6:]):
+    logs = read_actions_log()
+    if logs:
+        with st.container(border=True):
+            st.markdown("**Actions**")
+            for entry in reversed(logs[-5:]):
                 ok = entry["result"].get("ok", entry["result"].get("found", True))
-                badge = "🟢" if ok else "🔴"
-                st.markdown(f"{badge} **`{entry['tool']}`** · `{entry['time']}`")
-                st.caption(f"Entrée : `{json.dumps(entry['args'], ensure_ascii=False)}` → Résultat : `{json.dumps(entry['result'], ensure_ascii=False)}`")
-        else:
-            st.caption("Aucune action enregistrée dans `actions_log.jsonl`.")
-
-    with tab_json:
-        st.json({"status": status, "fields": fields, "missing": missing})
+                st.markdown(f"{'🟢' if ok else '🔴'} `{entry['tool']}` — `{json.dumps(entry['result'], ensure_ascii=False)}`")
