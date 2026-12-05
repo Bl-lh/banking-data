@@ -1,11 +1,14 @@
-"""Adaptateur hybride: Qwen2.5-7B (extraction 96.8/100 + réponses FR) + vraie Darija AR/Arabizi."""
+"""Adaptateur hybride: Qwen2.5-7B (extraction 96.8/100 + FR) + Darija AR/Arabizi + annonce exacte des actions."""
 from __future__ import annotations
 
+import json
+import os
 import re
 from collections.abc import Mapping
 from typing import Any
 
 from agent import build_agent
+from bank_tools import LOG_PATH
 from banking_schema import FIELDS
 from extractor import MODEL_ID, extract_one, generate_reply
 from interactive import run_cli
@@ -30,12 +33,13 @@ ACK_RE = re.compile(
 
 CORRECTION_RE = re.compile(r"(ghlett|غلطت|la la|لا لا|pardon|سمح لي|plut[ôo]t)", flags=re.I)
 
-DARIJA_TEMPLATES = {
+TEMPLATES = {
     "arabic": {
         "greeting": "وعليكم السلام! مرحبا بيك، كيفاش نقدر نعاونك اليوم؟ واش عندك مشكل فالبطاقة البنكية (ضاعت، تسرقات، تبلعات فالـGAB)، عملية غير معروفة، ولا تحويل بنكي ما وصلش؟",
         "ack_done": "بكل فرح! الشكاية ديالك مسجلة برقم {ticket_id}. واش محتاج شي مساعدة أخرى؟",
         "corr_prefix": "ماشي مشكل، سجلنا المعلومة الصحيحة. ",
-        "blocked_prefix": "ما تخافش، تم بلوكاج البطاقة ديالك دابا للحماية. ",
+        "blocked_now": "ما تخافش، تم بلوكاج البطاقة ديالك (**** {last4}) دابا للحماية. ",
+        "blocked_recap": "البطاقة ديالك (**** {last4}) تبلوكات للحماية، ",
         "full_name": "عافاك شنو هو الاسم الكامل ديالك؟",
         "cin": "عافاك عطيني رقم البطاقة الوطنية (CIN) ديالك؟",
         "phone": "عافاك عطيني رقم التيليفون ديالك (06 ولا 07)؟",
@@ -44,17 +48,19 @@ DARIJA_TEMPLATES = {
         "card_last4": "عافاك عطيني آخر 4 أرقام ديال البطاقة البنكية ديالك؟",
         "city": "عافاك فـ إينا مدينة تبلعات ليك البطاقة؟",
         "amount_mad": "عافاك شحال هو المبلغ ديال هاد العملية بالدرهم؟",
-        "ticket_done": "شكرا بزاف، تسجلات الشكاية ديالك بنجاح. رقم التذكرة ديالك هو {ticket_id}.",
-        "escalate_amount": " حيت المبلغ فايت 10,000 درهم، غادي يتاصل بيك مستشار بنكي قريبا.",
-        "recheck": "عافاك، المعلومات اللي عطيتيني (CIN، الاسم/التيليفون، ولا رقم البطاقة) ما مطابقاش للملف ديالنا. واش تقدر تتأكد وتعاود تصيفطهم ليا؟",
-        "escalate_id": "سمح ليا، ما قدرناش نتحققو من الهوية ديالك، داكشي علاش ما درنا تا إجراء وحولنا الطلب ديالك لمستشار بنكي غادي يتاصل بيك قريبا.",
-        "out_of_scope": "سمح ليا، أنا مكلف غير بالتصريح بمشاكل البطاقة البنكية (ضياع، سرقة، بلع فالـGAB)، العمليات غير المعروفة، والتحويلات اللي ما وصلاتش. لطلبات أخرى تواصل مع خدمة الزبناء.",
+        "ticket_done": "وتسجلات الشكاية ديالك بنجاح برقم التذكرة {ticket_id}.",
+        "ticket_done_solo": "شكرا بزاف، تسجلات الشكاية ديالك بنجاح برقم التذكرة {ticket_id}.",
+        "escalate_amount": " حيت المبلغ فايت 10,000 درهم، تم تحويل الملف لمستشار بنكي ({esc_id}) غادي يتاصل بيك قريبا.",
+        "recheck": "عافاك، ما درنا تا إجراء دابا حيت المعلومات (CIN، الاسم/التيليفون، ولا رقم البطاقة) ما مطابقاش للملف ديالنا. واش تقدر تتأكد وتعاود تصيفطهم ليا؟",
+        "escalate_id": "سمح ليا، ما قدرناش نتحققو من الهوية ديالك، داكشي علاش ما درنا تا إجراء وحولنا الطلب ديالك لمستشار بنكي ({esc_id}) غادي يتاصل بيك قريبا.",
+        "out_of_scope": "سمح ليا، أنا مكلف غير بالتصريح بمشاكل البطاقة البنكية (ضياع، سرقة، بلع فالـGAB)، العمليات غير المعروفة، والتحويلات اللي ما وصلاتش.",
     },
     "arabizi": {
         "greeting": "Wa 3alaykom salam! Marhba bik, kifach n9der n3awnek lyoum? Wach 3ndek mouchkil f la carte (da3et, tser9at, tbl3at fl GAB), transaction ma kat3rfhach, ola virement ma wsalch?",
         "ack_done": "B kol fara7! Chikaya dyalek rah mssjla b ra9m {ticket_id}. Wach t7taj chi mosa3ada okhra?",
         "corr_prefix": "Machi mouchkil, sjelna l-ma3louma s7i7a. ",
-        "blocked_prefix": "Ma tkhafch, la carte dyalek rah tblokat daba bach n7miwk. ",
+        "blocked_now": "Ma tkhafch, la carte dyalek (**** {last4}) rah tblokat daba bach n7miwk. ",
+        "blocked_recap": "La carte dyalek (**** {last4}) tblokat b naja7, ",
         "full_name": "3afak chno smiytek l-kamla?",
         "cin": "3afak 3tini ra9m l-bita9a l-wataniya (CIN) dyalek?",
         "phone": "3afak 3tini nemra dyal tilifon dyalek (06 ola 07)?",
@@ -63,24 +69,49 @@ DARIJA_TEMPLATES = {
         "card_last4": "3afak 3tini akhir 4 ar9am dyal la carte dyalek?",
         "city": "3afak f ina mdina tbl3at lik la carte?",
         "amount_mad": "3afak ch7al l-montant dyal had l-3amaliya b dirham?",
-        "ticket_done": "Chokran bezzaf, tssjlat chikaya dyalek b naja7. Ra9m ticket dyalek howa {ticket_id}.",
-        "escalate_amount": " Hit l-montant fayt 10,000 DH, ghadi ytasel bik conseiller bancaire 9rib.",
-        "recheck": "3afak, l-ma3loumat li 3titini (CIN, smiya/tilifon, ola la carte) ma mtab9inch m3a l-milaf dyalna. T9der t-t2aked w t3awed tsifethom liya?",
-        "escalate_id": "Sme7 liya, ma 9dernach nt-t2akdo men l-hawiya dyalek, dakchi 3lach ma derna ta ijra2 w 7awelna talab dyalek l conseiller ghadi ytasel bik 9rib.",
+        "ticket_done": "w tssjlat chikaya dyalek b ra9m ticket {ticket_id}.",
+        "ticket_done_solo": "Chokran bezzaf, tssjlat chikaya dyalek b naja7. Ra9m ticket dyalek howa {ticket_id}.",
+        "escalate_amount": " Hit l-montant fayt 10,000 DH, 7awelna l-milaf l conseiller bancaire ({esc_id}) li ghadi ytasel bik 9rib.",
+        "recheck": "3afak, ma derna ta ijra2 daba hit l-ma3loumat (CIN, smiya/tilifon, ola la carte) ma mtab9inch m3a l-milaf dyalna. T9der t-t2aked w t3awed tsifethom liya?",
+        "escalate_id": "Sme7 liya, ma 9dernach nt-t2akdo men l-hawiya dyalek, dakchi 3lach ma derna ta ijra2 w 7awelna talab dyalek l conseiller ({esc_id}) li ghadi ytasel bik 9rib.",
         "out_of_scope": "Sme7 liya, ana mkellef ghir b déclaration dyal machakil la carte (da3et, tser9at, tbl3at fl GAB), transaction ma m3roufach, ola virement ma wsalch.",
+    },
+    "french": {
+        "greeting": "Bonjour ! Comment puis-je vous aider aujourd'hui ? Vous pouvez déclarer une carte perdue, volée ou avalée par un GAB, une transaction non reconnue ou un virement échoué.",
+        "ack_done": "Avec grand plaisir ! Votre déclaration est bien enregistrée sous le numéro {ticket_id}. Avez-vous besoin d'aide pour autre chose ?",
+        "corr_prefix": "Pas de souci, j'ai bien corrigé cette information. ",
+        "blocked_now": "Par sécurité, votre carte (**** {last4}) vient d'être bloquée immédiatement. ",
+        "blocked_recap": "Votre carte (**** {last4}) est bien bloquée, ",
+        "full_name": "Pouvez-vous me donner votre nom complet ?",
+        "cin": "Pouvez-vous m'indiquer votre numéro de CIN ?",
+        "phone": "Pouvez-vous me communiquer votre numéro de téléphone marocain (06 ou 07) ?",
+        "incident_type": "Pouvez-vous me préciser quel problème vous rencontrez (carte perdue, volée, avalée au GAB, transaction non reconnue ou virement échoué) ?",
+        "incident_date": "À quelle date cet incident s'est-il produit ?",
+        "card_last4": "Quels sont les 4 derniers chiffres de votre carte bancaire ?",
+        "city": "Dans quelle ville la carte a-t-elle été avalée par le distributeur ?",
+        "amount_mad": "Quel est le montant concerné en dirhams (MAD) ?",
+        "ticket_done": "et votre ticket d'incident a été créé sous le numéro {ticket_id}.",
+        "ticket_done_solo": "Merci, votre déclaration est complète et votre ticket d'incident a été créé sous le numéro {ticket_id}.",
+        "escalate_amount": " Comme le montant dépasse 10 000 DH, votre dossier a également été escaladé à un conseiller ({esc_id}) qui vous rappellera.",
+        "recheck": "Aucune action n'a été effectuée pour le moment car vos informations (CIN, nom/téléphone ou carte) ne correspondent pas à notre dossier. Pouvez-vous vérifier et me les renvoyer ?",
+        "escalate_id": "Désolé, nous n'avons pas pu vérifier votre identité. Aucune action bancaire n'a été effectuée et votre demande a été transférée à un conseiller ({esc_id}) qui vous rappellera.",
+        "out_of_scope": "Désolé, je traite uniquement les déclarations d'incident bancaire (carte perdue, volée, avalée au GAB, transaction non reconnue ou virement échoué). Pour toute autre demande, veuillez contacter le service client.",
     },
 }
 
-FIELD_GOALS_FR = {
-    "incident_type": "Greet warmly and ask what banking incident happened (lost/stolen/swallowed card, unrecognized transaction, or failed transfer).",
-    "full_name": "Ask ONLY for their full name.",
-    "cin": "Ask ONLY for their national ID (CIN).",
-    "phone": "Ask ONLY for their Moroccan mobile phone number (06 or 07).",
-    "incident_date": "Ask ONLY for the date when the incident happened.",
-    "card_last4": "Ask ONLY for the last 4 digits of their bank card.",
-    "city": "Ask ONLY in which city the ATM swallowed their card.",
-    "amount_mad": "Ask ONLY for the amount in dirhams (MAD) of the transaction or transfer.",
-}
+
+def _read_log_entries() -> list[dict]:
+    if not os.path.exists(LOG_PATH):
+        return []
+    entries = []
+    with open(LOG_PATH, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                try:
+                    entries.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+    return entries
 
 
 def detect_lang(msg: str, prev_lang: str) -> str:
@@ -127,26 +158,90 @@ def make_qwen_extractor(model_id: str = MODEL_ID):
     return qwen_extractor
 
 
-def make_hybrid_reply_writer(model_id: str = MODEL_ID):
-    mem = {"lang": "french", "announced_block": False, "announced_ticket": ""}
+def make_action_aware_reply_writer():
+    mem = {
+        "lang": "french",
+        "log_cursor": len(_read_log_entries()),
+        "blocked_last4": "",
+        "announced_block": False,
+        "announced_ticket": "",
+        "last_esc_id": "",
+    }
 
     def reply_writer(user_message: str, instruction: str, context: Mapping[str, Any]) -> str:
         fields = context.get("fields") or {}
         if not any(v is not None for v in fields.values()) and not context.get("ticket_id"):
+            mem["blocked_last4"] = ""
             mem["announced_block"] = False
             mem["announced_ticket"] = ""
+            mem["last_esc_id"] = ""
+
+        # Lire les NOUVELLES actions réellement exécutées dans actions_log.jsonl sur ce tour !
+        all_logs = _read_log_entries()
+        if len(all_logs) < mem["log_cursor"]:
+            mem["log_cursor"] = 0
+        new_logs = all_logs[mem["log_cursor"]:]
+        mem["log_cursor"] = len(all_logs)
+
+        just_blocked_last4 = ""
+        just_esc_id = ""
+        for entry in new_logs:
+            tool = entry.get("tool")
+            res = entry.get("result") or {}
+            if tool == "block_card" and res.get("ok"):
+                last4 = str(res.get("blocked") or (entry.get("args") or {}).get("card_last4") or fields.get("card_last4") or "****")
+                mem["blocked_last4"] = last4
+                just_blocked_last4 = last4
+            elif tool == "escalate_to_human" and res.get("ok"):
+                just_esc_id = str(res.get("escalation_id") or "")
+                mem["last_esc_id"] = just_esc_id
 
         lang = detect_lang(user_message, mem["lang"])
         mem["lang"] = lang
+        t = TEMPLATES[lang]
         instr_low = (instruction or "").lower()
         ticket_id = context.get("ticket_id") or ""
-        is_greet = bool(GREETING_RE.match((user_message or "").strip()) and not any(v is not None for v in fields.values()))
-        is_ack_done = bool(ticket_id and mem["announced_ticket"] == ticket_id and ACK_RE.match((user_message or "").strip()))
-        is_oos = bool(context.get("status") == "out_of_scope" or "out of scope" in instr_low or "not an incident" in instr_low or "outside" in instr_low)
-        just_blocked = bool((context.get("card_blocked") or "blocked" in instr_low) and not mem["announced_block"])
-        if just_blocked:
+        esc_id = just_esc_id or mem["last_esc_id"] or "conseiller"
+
+        # 1) Salutation au début
+        if GREETING_RE.match((user_message or "").strip()) and not any(v is not None for v in fields.values()):
+            return t["greeting"]
+
+        # 2) Acquittement après ticket déjà communiqué ("ah", "ok", "merci")
+        if ticket_id and mem["announced_ticket"] == ticket_id and ACK_RE.match((user_message or "").strip()):
+            return t["ack_done"].format(ticket_id=ticket_id)
+
+        # 3) Hors périmètre
+        if context.get("status") == "out_of_scope" or "out of scope" in instr_low or "not an incident" in instr_low or "outside" in instr_low:
+            return t["out_of_scope"]
+
+        # 4) Escalade échec d'identité (sans ticket)
+        if context.get("escalated") and not ticket_id:
+            return t["escalate_id"].format(esc_id=esc_id)
+
+        # 5) 1er échec de vérification -> demander de revérifier
+        if context.get("verification_issue"):
+            return t["recheck"]
+
+        # Préfixe auto-correction + annonce immédiate du blocage si exécuté sur ce tour
+        corr = t["corr_prefix"] if CORRECTION_RE.search(user_message or "") else ""
+        block_now = ""
+        if just_blocked_last4 and not mem["announced_block"]:
+            block_now = t["blocked_now"].format(last4=just_blocked_last4)
             mem["announced_block"] = True
 
+        # 6) Déclaration complète + ticket créé -> RÉCAP COMPLET des actions prises !
+        if ticket_id:
+            mem["announced_ticket"] = ticket_id
+            if mem["blocked_last4"]:
+                msg = corr + t["blocked_recap"].format(last4=mem["blocked_last4"]) + t["ticket_done"].format(ticket_id=ticket_id)
+            else:
+                msg = corr + t["ticket_done_solo"].format(ticket_id=ticket_id)
+            if context.get("escalated") or just_esc_id:
+                msg += t["escalate_amount"].format(esc_id=esc_id)
+            return msg
+
+        # 7) Infos encore manquantes -> annoncer blocage immédiat (si fait) + demander 1 seul champ manquant
         target = context.get("next_missing") or context.get("missing_field")
         if not target and isinstance(context.get("missing"), list) and context["missing"]:
             target = context["missing"][0]
@@ -155,57 +250,7 @@ def make_hybrid_reply_writer(model_id: str = MODEL_ID):
                 if f in instr_low:
                     target = f
                     break
-
-        # --- DARIJA ARABE / ARABIZI : réponses naturelles marocaines garanties sans charabia ---
-        if lang in DARIJA_TEMPLATES:
-            t = DARIJA_TEMPLATES[lang]
-            if is_greet:
-                return t["greeting"]
-            if is_ack_done:
-                return t["ack_done"].format(ticket_id=ticket_id)
-            if is_oos:
-                return t["out_of_scope"]
-            if context.get("escalated") and not ticket_id:
-                return t["escalate_id"]
-            if context.get("verification_issue"):
-                return t["recheck"]
-            prefix = (t["corr_prefix"] if CORRECTION_RE.search(user_message or "") else "") + (t["blocked_prefix"] if just_blocked else "")
-            if ticket_id:
-                mem["announced_ticket"] = ticket_id
-                msg = prefix + t["ticket_done"].format(ticket_id=ticket_id)
-                if context.get("escalated"):
-                    msg += t["escalate_amount"]
-                return msg
-            return prefix + t.get(target or "incident_type", t["incident_type"])
-
-        # --- FRANÇAIS : Qwen conversationnel (temperature=0.35) ---
-        if is_greet:
-            goal = "Greet the customer warmly and ask how you can help with a banking incident (lost/stolen/swallowed card, unrecognized transaction, or failed transfer)."
-        elif is_ack_done:
-            goal = f"Respond warmly to their thanks/acknowledgment, remind briefly that ticket {ticket_id} is registered, and ask if they need help with anything else."
-        elif is_oos:
-            goal = "Politely explain you only handle banking incident declarations (lost/stolen/swallowed card, unrecognized transaction, or failed transfer)."
-        elif context.get("escalated") and not ticket_id:
-            goal = "Politely explain that you could not verify their identity/card, so no action was taken and a human advisor will call them back."
-        elif context.get("verification_issue"):
-            goal = "Politely explain their CIN, name/phone, or card does not match bank records and ask them to double-check."
-        elif ticket_id:
-            mem["announced_ticket"] = ticket_id
-            parts = [f"Confirm warmly that their declaration is complete and give ticket number {ticket_id}."]
-            if just_blocked:
-                parts.insert(0, "Confirm their card has been blocked for security.")
-            if context.get("escalated"):
-                parts.append("Inform them that because the amount exceeds 10,000 MAD, a human advisor will call back.")
-            goal = " ".join(parts)
-        else:
-            parts = (["First reassure them that their card has just been blocked for security."] if just_blocked else [])
-            parts.append(FIELD_GOALS_FR.get(target or "incident_type", FIELD_GOALS_FR["incident_type"]))
-            goal = " ".join(parts)
-
-        reply = generate_reply(user_message or "Bonjour", goal, lang="french", model_id=model_id, temperature=0.35)
-        if ticket_id and ticket_id not in reply:
-            reply = f"{reply} (Ticket : {ticket_id})"
-        return reply
+        return corr + block_now + t.get(target or "incident_type", t["incident_type"])
 
     return reply_writer
 
@@ -213,11 +258,84 @@ def make_hybrid_reply_writer(model_id: str = MODEL_ID):
 def build_qwen_agent(model_id: str = MODEL_ID) -> Any:
     return build_agent(
         extractor=make_qwen_extractor(model_id),
-        reply_writer=make_hybrid_reply_writer(model_id),
+        reply_writer=make_action_aware_reply_writer(),
     )
 
 
-if __name__ == "__main__":
+def run_demo_cli(model_id: str = MODEL_ID) -> None:
+    """Chat propre en terminal ; affiche le JSON complet uniquement à la création du ticket."""
+    import uuid
+    from agent import run_turn
+
+    agent = build_qwen_agent(model_id)
+    thread_id = uuid.uuid4().hex
+    session_log_start = len(_read_log_entries())
+    last_res = None
+
     print("=== Agent Bancaire Darija (LangGraph + Qwen2.5-7B) ===")
-    print("Commandes: /nouveau (nouvelle conv), /aide, /quitter\n")
-    run_cli(build_qwen_agent())
+    print("Commandes: /nouveau (nouvelle conv), /json (voir état), /quitter\n")
+
+    while True:
+        try:
+            msg = input("Client > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not msg:
+            continue
+        if msg.lower() in ("/quitter", "/quit", "/exit"):
+            break
+        if msg.lower() in ("/nouveau", "/new"):
+            thread_id = uuid.uuid4().hex
+            session_log_start = len(_read_log_entries())
+            last_res = None
+            print("\n--- Nouvelle conversation ---\n")
+            continue
+        if msg.lower() == "/json":
+            if last_res:
+                print(json.dumps({
+                    "status": last_res.get("status"),
+                    "fields": last_res.get("fields", {}),
+                    "missing": last_res.get("missing", []),
+                    "reply": last_res.get("reply", ""),
+                }, ensure_ascii=False, indent=2))
+            else:
+                print("{}")
+            continue
+
+        prev_len = len(_read_log_entries())
+        res = run_turn(agent, thread_id, msg)
+        last_res = res
+
+        all_logs = _read_log_entries()
+        if len(all_logs) < prev_len:
+            prev_len = 0
+            session_log_start = 0
+        new_logs = all_logs[prev_len:]
+        session_logs = all_logs[session_log_start:]
+
+        print(f"Agent  > {res.get('reply', '')}\n")
+
+        ticket_entry = next(
+            (e for e in new_logs if e.get("tool") == "create_ticket" and (e.get("result") or {}).get("ok")),
+            None,
+        )
+        if ticket_entry:
+            final_json = {
+                "status": res.get("status"),
+                "fields": res.get("fields", {}),
+                "missing": res.get("missing", []),
+                "reply": res.get("reply", ""),
+                "ticket_id": ticket_entry["result"]["ticket_id"],
+                "actions": [
+                    {"tool": e["tool"], "args": e["args"], "result": e["result"]}
+                    for e in session_logs
+                ],
+            }
+            print("================ TICKET CRÉÉ (JSON FINAL) ================")
+            print(json.dumps(final_json, ensure_ascii=False, indent=2))
+            print("==========================================================\n")
+
+
+if __name__ == "__main__":
+    run_demo_cli()

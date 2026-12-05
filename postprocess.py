@@ -369,7 +369,7 @@ def postprocess(raw_obj: dict, today: str, raw_text: str = "") -> dict:
         raw_obj = {}
 
     if raw_obj.get("out_of_scope") is True or raw_obj.get("status") == "out_of_scope":
-        return {"status": "out_of_scope", "fields": {f: None for f in FIELDS}, "missing": [], "reply": ""}
+        return {"status": "out_of_scope", "fields": {f: None for f in FIELDS}, "missing": [], "reply": str(raw_obj.get("reply") or "")}
 
     raw_fields = raw_obj.get("fields", {}) if isinstance(raw_obj.get("fields"), dict) else {}
     cleaned = {}
@@ -438,4 +438,4 @@ def postprocess(raw_obj: dict, today: str, raw_text: str = "") -> dict:
 
     missing = [f for f in req if cleaned[f] is None]
     status = "complete" if (itype is not None and not missing) else "needs_clarification"
-    return {"status": status, "fields": cleaned, "missing": missing, "reply": ""}
+    return {"status": status, "fields": cleaned, "missing": missing, "reply": str(raw_obj.get("reply") or "")}

@@ -172,6 +172,7 @@ def init_state():
 
 
 def reset_conversation():
+    st.session_state.final_ticket_json = None
     for k in ("messages", "user_turns", "verified", "verify_attempts", "blocked", "ticket_id", "escalated", "cust"):
         st.session_state.pop(k, None)
     reset_bank()
@@ -261,6 +262,19 @@ def process_turn(client: genai.Client, today: str, user_text: str, source_tag: s
         reply = "Pouvez-vous préciser les informations manquantes ?"
 
     st.session_state.messages.append({"role": "assistant", "content": reply})
+    if st.session_state.ticket_id and not st.session_state.get("final_ticket_json"):
+        st.session_state.final_ticket_json = {
+            "ticket_id": st.session_state.ticket_id,
+            "status": res["status"],
+            "fields": res["fields"],
+            "missing": res["missing"],
+            "reply": reply,
+            "actions": {
+                "customer_verified": st.session_state.verified,
+                "card_blocked": st.session_state.blocked,
+                "escalated_to_human": st.session_state.escalated,
+            },
+        }
 
 
 # ------------------------------------------------------------------ UI Client Pro (Artefact)
@@ -454,6 +468,10 @@ with chat_box:
         for m in st.session_state.messages:
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
+        if st.session_state.get("final_ticket_json"):
+            t_json = st.session_state.final_ticket_json
+            with st.expander(f"📄 Détails JSON du ticket {t_json['ticket_id']}", expanded=True):
+                st.json(t_json)
 
 # Barre d'actions symétrique 50/50 : Voix + Document/PDF
 b_voice, b_scan = st.columns(2, gap="small")
